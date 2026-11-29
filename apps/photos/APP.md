@@ -14,7 +14,7 @@ verified: 2026-11-20
 - Tailscale service: `svc:photos`
 - Loopback listener: `127.0.0.1:2284`
 - Serve backend: `http://127.0.0.1:3129` via `infra/apps/service-gateway`
-- Deployment stays manual (`config/auto-deploy-apps.txt`)
+- Family photo library (immich is the private collection). Auto-deploys (`config/auto-deploy-apps.txt`)
 - Deployment: `/srv/homelab/infra/apps/photos` (`scripts/deploy photos`)
 - Managed media: `/srv/vault/photos/media`
 - PostgreSQL: `/srv/homelab/appdata/photos/postgres`
