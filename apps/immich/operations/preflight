@@ -2,7 +2,7 @@
 # Ensure the private shared ML bridge exists before Compose validates either
 # Immich project, and fail closed when the Vault storage tier is not mounted.
 # The network is external so neither project owns or removes it.
-# Storage-mount pattern (Layers 3-4): KGBos/homelab-infra:docs/architecture/STORAGE-MOUNT-DEPENDENCY-PATTERN.md
+# Storage-mount pattern (Layers 3-4): docs/architecture/STORAGE-MOUNT-DEPENDENCY-PATTERN.md
 set -euo pipefail
 
 DATA_MEDIA_DIR="${DATA_MEDIA_DIR:-/srv/vault/private/photos}"
