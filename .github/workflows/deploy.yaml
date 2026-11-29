@@ -1,0 +1,104 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "App to deploy (all deploys every managed app)"
+        type: choice
+        required: true
+        options:
+          - actual-budget
+          - beszel
+          - home-assistant
+          - homepage
+          - homebox
+          - homebox-companion
+          - immich
+          - lab
+          - librespeed
+          - mealie
+          - openspeedtest
+          - paperless
+          - pihole
+          - photos
+          - qbittorrent
+          - scrutiny
+          - service-gateway
+          - speedtest-tracker
+          - stirling-pdf
+          - upsnap
+          - uptime-kuma
+          - vaultwarden
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: [self-hosted, homelab-deploy]
+    timeout-minutes: 90
+    concurrency:
+      group: homelab-deploy
+      cancel-in-progress: false
+    env:
+      CORE_SSH: leon@core.tailebc581.ts.net
+      CORE_REPO: /srv/homelab/infra
+    steps:
+      - name: Pull Core to current master
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new)
+          for attempt in 1 2 3; do
+            ssh "${ssh_opts[@]}" "$CORE_SSH" "sudo -n systemctl start homelab-git-pull.service"
+            core_head="$(ssh "${ssh_opts[@]}" "$CORE_SSH" "git -C $CORE_REPO rev-parse HEAD")"
+            if [ "$core_head" = "$GITHUB_SHA" ]; then
+              echo "Core is at ${GITHUB_SHA:0:7}."
+              exit 0
+            fi
+            echo "Core is at ${core_head:0:7}, want ${GITHUB_SHA:0:7} (attempt $attempt/3); waiting 60s..."
+            sleep 60
+          done
+          echo "::error::Core is still behind master after 3 pull attempts. Check 'journalctl -u homelab-git-pull' on Core; the 5-minute timer retries on its own."
+          exit 1
+      - name: Deploy on Core
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new)
+          app="${{ inputs.app }}"
+          case "$app" in
+            actual-budget|beszel|home-assistant|homepage|homebox|homebox-companion|immich|lab|librespeed|mealie|openspeedtest|paperless|pihole|photos|qbittorrent|scrutiny|service-gateway|speedtest-tracker|stirling-pdf|upsnap|uptime-kuma|vaultwarden)
+              deploy_args="$app" ;;
+            all)
+              deploy_args="--all" ;;
+            *)
+              echo "::error::Refusing unknown app: $app"
+              exit 2 ;;
+          esac
+          for attempt in 1 2 3 4 5; do
+            set +e
+            ssh "${ssh_opts[@]}" "$CORE_SSH" "sudo -n $CORE_REPO/scripts/deploy $deploy_args"
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              {
+                echo "## Deploy result"
+                echo ""
+                echo "- App: \`$app\`"
+                echo "- Commit: \`$GITHUB_SHA\`"
+                echo "- Result: success"
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "Deployed $app on Core."
+              exit 0
+            fi
+            if [ "$rc" -ne 75 ]; then
+              echo "::error::Deploy failed (exit $rc)."
+              exit "$rc"
+            fi
+            echo "Core is busy (another deploy holds the mutator lock). Retrying in 60s (attempt $attempt/5)..."
+            sleep 60
+          done
+          echo "::error::Deploy still blocked by the mutator lock after 5 attempts. Try again in a few minutes."
+          exit 75

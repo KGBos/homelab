@@ -13,6 +13,15 @@ straight from it.
    `config/auto-deploy-apps.txt` whose inputs changed. Other apps deploy by
    hand: `sudo scripts/deploy <app>`.
 
+### Deploy on demand
+
+Actions → Deploy → Run workflow → pick an app (or `all`). The run executes on
+the self-hosted runner on the VPS, pulls Core to current master, then runs
+`sudo scripts/deploy <app>` on Core over Tailscale SSH. Auto-deploy still runs
+every 5 minutes; the button is for redeploying now or deploying the manual apps
+(qbittorrent, stirling-pdf, vaultwarden). If a run reports the mutator lock
+held, another deploy is in progress; wait a few minutes and run it again.
+
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
 not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 
