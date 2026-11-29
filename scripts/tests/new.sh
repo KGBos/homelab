@@ -76,7 +76,7 @@ set -e
 [[ "$code" -eq 0 ]]
 grep -Fq '[dry-run] mkdir' <<<"$out"
 grep -Fq '[dry-run] write' <<<"$out"
-! grep -Fq 'deploy.sh' <<<"$out"
+! grep -Fq 'deploy.sh' <<<"$out" || { echo "new.sh:79: forbidden match present" >&2; exit 1; }
 [[ ! -d "$TMP/apps/demo-app" ]]
 
 "$NEW" --listen 127.0.0.1:3998 demo-app

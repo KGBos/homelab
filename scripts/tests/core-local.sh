@@ -19,8 +19,8 @@ grep -Fq 'Kopia server environment must be mode 600' "$ROOT/hosts/nexus/kopia-se
 grep -Fq 'Kopia TLS key must be mode 600' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq 'KOPIA_PASSWORD must be set' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq 'KOPIA_SERVER_PASSWORD must be set' "$ROOT/hosts/nexus/kopia-server-start"
-! grep -Fq -- '--password=' "$ROOT/hosts/nexus/kopia-server-start"
-! grep -Fq -- '--server-password=' "$ROOT/hosts/nexus/kopia-server-start"
+! grep -Fq -- '--password=' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:22: forbidden match present" >&2; exit 1; }
+! grep -Fq -- '--server-password=' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:23: forbidden match present" >&2; exit 1; }
 grep -Fq -- '--config-file="/Users/leon/Library/Application Support/kopia/repository.config"' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq -- '--cache-directory="${CACHE_DIRECTORY}"' "$ROOT/hosts/nexus/kopia-server-start"
 # Core reaches this server over the tailnet, so it must bind the tailnet
@@ -29,11 +29,11 @@ grep -Fq -- '--cache-directory="${CACHE_DIRECTORY}"' "$ROOT/hosts/nexus/kopia-se
 # tailnet address for the same reason.
 grep -Fq -- '--address="https://${TAILSCALE_IPV4}:51516"' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq 'Tailscale IPv4 address is unavailable' "$ROOT/hosts/nexus/kopia-server-start"
-! grep -Eq -- '--address=https://(127\.0\.0\.1|localhost)' "$ROOT/hosts/nexus/kopia-server-start"
+! grep -Eq -- '--address=https://(127\.0\.0\.1|localhost)' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:32: forbidden match present" >&2; exit 1; }
 grep -Fq -- '--tls-cert-file="${CERT_FILE}"' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq -- '--tls-key-file="${KEY_FILE}"' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq -- '--server-username=leon' "$ROOT/hosts/nexus/kopia-server-start"
-! grep -Fq -- '--insecure' "$ROOT/hosts/nexus/kopia-server-start"
+! grep -Fq -- '--insecure' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:36: forbidden match present" >&2; exit 1; }
 
 if grep -Eq '\b(ssh|rsync)\b' "$ROOT/scripts/deploy" "$ROOT/scripts/status" "$ROOT/scripts/new" "$ROOT/scripts/seed-kuma" "$ROOT/scripts/reconcile"; then
   echo "Core-local scripts must not use ssh or rsync" >&2
@@ -42,12 +42,12 @@ fi
 
 grep -Fqx 'uptime-kuma' "$ROOT/config/managed-apps.txt"
 grep -Fqx 'beszel' "$ROOT/config/managed-apps.txt"
-! grep -Fqx 'servarr' "$ROOT/config/managed-apps.txt"
-! grep -Fqx 'decypharr' "$ROOT/config/managed-apps.txt"
+! grep -Fqx 'servarr' "$ROOT/config/managed-apps.txt" || { echo "core-local.sh:45: forbidden match present" >&2; exit 1; }
+! grep -Fqx 'decypharr' "$ROOT/config/managed-apps.txt" || { echo "core-local.sh:46: forbidden match present" >&2; exit 1; }
 grep -Eq '^uptime-kuma[[:space:]]+ops[[:space:]]+' "$ROOT/config/surfaces.tsv"
 grep -Fqx 'uptime-kuma' "$ROOT/config/stateful-apps.txt"
-! grep -Fqx 'servarr' "$ROOT/config/stateful-apps.txt"
-! grep -Fqx 'decypharr' "$ROOT/config/stateful-apps.txt"
+! grep -Fqx 'servarr' "$ROOT/config/stateful-apps.txt" || { echo "core-local.sh:49: forbidden match present" >&2; exit 1; }
+! grep -Fqx 'decypharr' "$ROOT/config/stateful-apps.txt" || { echo "core-local.sh:50: forbidden match present" >&2; exit 1; }
 if grep -Fqx 'servarr' "$ROOT/config/auto-deploy-apps.txt" \
   || grep -Fqx 'decypharr' "$ROOT/config/auto-deploy-apps.txt"; then
   echo "retired media apps must not be auto-deployed" >&2
@@ -96,14 +96,14 @@ done < <(find "$ROOT/apps" -mindepth 2 -maxdepth 2 -name compose.yaml -print0 | 
 # dump_postgres, not be misclassified as "not deployed yet" and skipped.
 backup_guard="$(sed -n '/^has_compose_container()/,/^}/p' "$ROOT/backups/homelab-backup.sh")"
 grep -Fq 'ids="$(docker ps -aq \' <<<"$backup_guard"
-! grep -Fq 'docker ps -q ' <<<"$backup_guard"
+! grep -Fq 'docker ps -q ' <<<"$backup_guard" || { echo "core-local.sh:99: forbidden match present" >&2; exit 1; }
 grep -Fq 'return 2' <<<"$backup_guard"
 
 # Two Immich instances: immich (private collection, :2283) and photos (family
 # library, :2284). Immich no longer mounts the retired external snapshot binds.
 grep -Fq '127.0.0.1:2283:2283' "$ROOT/apps/immich/compose.yaml"
-! grep -Fq '/srv/data/immich/external/colossus-output:/external:ro' "$ROOT/apps/immich/compose.yaml"
-! grep -Fq '/srv/data/immich/external/private-collection:/external-private-collection:ro' "$ROOT/apps/immich/compose.yaml"
+! grep -Fq '/srv/data/immich/external/colossus-output:/external:ro' "$ROOT/apps/immich/compose.yaml" || { echo "core-local.sh:105: forbidden match present" >&2; exit 1; }
+! grep -Fq '/srv/data/immich/external/private-collection:/external-private-collection:ro' "$ROOT/apps/immich/compose.yaml" || { echo "core-local.sh:106: forbidden match present" >&2; exit 1; }
 grep -Fq '127.0.0.1:2284:2283' "$ROOT/apps/photos/compose.yaml"
 grep -Fq 'source: /srv/vault/photos/media' "$ROOT/apps/photos/compose.yaml"
 photos_media_vol="$(sed -n '/source: \/srv\/vault\/photos\/media/,/create_host_path/p' "$ROOT/apps/photos/compose.yaml")"
@@ -118,8 +118,8 @@ grep -Fq 'external: true' <<<"$immich_networks"
 # photos uses the remote ML service on Mainframe; it must not join the local
 # immich-ml bridge network.
 grep -Fq 'IMMICH_MACHINE_LEARNING_URL: https://mainframe.tailebc581.ts.net:8450' "$ROOT/apps/photos/compose.yaml"
-! grep -Fq 'immich-ml' <<<"$photos_networks"
-! grep -Fq 'docker network create immich-ml' "$ROOT/apps/photos/operations/preflight"
+! grep -Fq 'immich-ml' <<<"$photos_networks" || { echo "core-local.sh:121: forbidden match present" >&2; exit 1; }
+! grep -Fq 'docker network create immich-ml' "$ROOT/apps/photos/operations/preflight" || { echo "core-local.sh:122: forbidden match present" >&2; exit 1; }
 grep -Fq 'cpu_shares: 512' "$ROOT/apps/photos/compose.yaml"
 # Hard CPU ceiling: one core for the whole staged server container, so a single
 # video conversion cannot spread across cores and starve the rest of Core. It
@@ -197,11 +197,11 @@ if grep -Fq -- '--cache-directory' <<<"$kopia_backup_code"; then
   echo "homelab-kopia-backup.sh must not pass --cache-directory to snapshot subcommands" >&2
   exit 1
 fi
-! grep -Fq 'repository status >/dev/null' "$ROOT/backups/homelab-kopia-backup.sh"
+! grep -Fq 'repository status >/dev/null' "$ROOT/backups/homelab-kopia-backup.sh" || { echo "core-local.sh:200: forbidden match present" >&2; exit 1; }
 grep -Fq 'readonly EXPECTED_MEDIA_DIR=/srv/vault/private/photos' "$ROOT/backups/homelab-kopia-backup.sh"
-! grep -Fq 'readonly MEDIA_DIR=' "$ROOT/backups/homelab-kopia-backup.sh"
+! grep -Fq 'readonly MEDIA_DIR=' "$ROOT/backups/homelab-kopia-backup.sh" || { echo "core-local.sh:202: forbidden match present" >&2; exit 1; }
 grep -Fq -- "{{json .Mounts}}" "$ROOT/backups/homelab-kopia-backup.sh"
-! grep -Fq 'immich/external' "$ROOT/backups/homelab-kopia-backup.sh"
+! grep -Fq 'immich/external' "$ROOT/backups/homelab-kopia-backup.sh" || { echo "core-local.sh:204: forbidden match present" >&2; exit 1; }
 grep -Fq 'docker stop --time 30' "$ROOT/backups/homelab-kopia-backup.sh"
 grep -Fq 'SERVER_STOPPED_BY_US=1' "$ROOT/backups/homelab-kopia-backup.sh"
 grep -Fq 'pg_dump -Fc' "$ROOT/backups/homelab-kopia-backup.sh"
@@ -339,7 +339,7 @@ code=$?
 set -e
 [[ "$code" -eq 73 ]]
 grep -Fq 'permission/path error, not lock contention' <<<"$out"
-! grep -Fq 'holds' <<<"$out"
+! grep -Fq 'holds' <<<"$out" || { echo "core-local.sh:342: forbidden match present" >&2; exit 1; }
 
 set +e
 out="$($ROOT/scripts/stop --dry-run arcane 2>&1)"; code=$?
@@ -458,7 +458,7 @@ grep -Fq 'read-only stale-resource preview' <<<"$out"
 grep -Fq 'STALE container retired-container' <<<"$out"
 grep -Fq 'UNMANAGED container manual-container' <<<"$out"
 grep -Fq 'STALE named-service old' <<<"$out"
-! grep -Fq 'foreign-peer' <<<"$out"
+! grep -Fq 'foreign-peer' <<<"$out" || { echo "core-local.sh:461: forbidden match present" >&2; exit 1; }
 grep -Fq 'STALE scheduler homelab-stale.timer' <<<"$out"
 grep -Fq 'STALE monitor Retired Monitor' <<<"$out"
 grep -Fq 'UNMANAGED monitor Manual Monitor' <<<"$out"
