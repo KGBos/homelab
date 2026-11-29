@@ -64,10 +64,14 @@ def models() -> dict[str, Any]:
 
 
 def _pending_response() -> JSONResponse:
-    msg = _login_error or (
-        "ChatGPT login pending. Open https://auth.openai.com/codex/device "
-        "and enter the device code from homebox-companion-chatgpt logs."
-    )
+    # The login error itself is printed by _login(); callers get a fixed hint.
+    if _login_error:
+        msg = "ChatGPT login failed. See homebox-companion-chatgpt logs."
+    else:
+        msg = (
+            "ChatGPT login pending. Open https://auth.openai.com/codex/device "
+            "and enter the device code from homebox-companion-chatgpt logs."
+        )
     return JSONResponse({"error": {"message": msg, "type": "oauth_pending"}}, status_code=503)
 
 
@@ -145,8 +149,9 @@ async def chat_completions(request: Request):
                     elif typ == "response.output_text.done" and not parts:
                         parts.append(data.get("text") or "")
     except Exception as exc:  # noqa: BLE001
+        print(f"Codex request failed: {exc!r}", flush=True)
         return JSONResponse(
-            {"error": {"message": str(exc), "type": "upstream_error"}},
+            {"error": {"message": "Codex request failed. See homebox-companion-chatgpt logs.", "type": "upstream_error"}},
             status_code=502,
         )
 
