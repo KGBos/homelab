@@ -42,7 +42,127 @@ instance remains `immich` on `svc:immich`.
 
 ## Backup
 
-Stateful app (`config/stateful-apps.txt`). `backups/homelab-backup.sh` produces `photos-postgres.dump` via `pg_dump -Fc` once deployed. While staged or before initial container creation, the pre-deploy backup hook skips the dump cleanly (`not deployed yet`); once deployed, the snapshot fails closed if the database container cannot be dumped.
+Stateful app (`config/stateful-apps.txt`). `backups/homelab-backup.sh` produces `photos-postgres.dump` via `pg_dump -Fc` once deployed. Before the database container exists it skips the dump (`not deployed yet`); once deployed, the snapshot fails closed if the database container cannot be dumped.
+
+## Upgrading PostgreSQL to a new major version
+
+A new Postgres major cannot open the previous major's data directory: changing
+the image tag alone leaves `photos-postgres` restart-looping with `database
+files are incompatible with server` (2026-11-29, #14, reverted in #18).
+Dependabot therefore never offers a Postgres major. The upgrade is this manual
+dump and restore. Budget about an hour; photos is down for most of it.
+
+Do it when Immich's release notes or its current `docker-compose.yml` name the
+newer `ghcr.io/immich-app/postgres` tag. Use that tag, not plain `postgres`:
+Immich's image carries the `vchord` and `vector` extensions it needs.
+
+Facts on 2026-11-29: Postgres 14.19, database `photos` 8.5 GB, data directory
+11 GB, 47 GB free on `/`, `asset` table 828,950 rows. The old data directory is
+kept until the new one is proven, so you need roughly twice its size free.
+
+Run on Core. `$NEW` is the target image, for example
+`ghcr.io/immich-app/postgres:16-vectorchord0.4.3-pgvectors0.2.0`.
+
+1. **Pause GitOps** so the 5-minute pull cannot redeploy photos mid-upgrade:
+
+   ```bash
+   sudo systemctl stop homelab-git-pull.timer
+   ```
+
+2. **Back up.** `scripts/backup run` is the restorable copy; the dump in
+   step 3 is the one you restore from.
+
+   ```bash
+   cd /srv/homelab/infra
+   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/backup run
+   df -h /
+   ```
+
+3. **Stop the app, record the baseline, and dump everything** (roles and the
+   `photos` database). Save the counts; step 7 compares against them.
+
+   ```bash
+   cd /srv/homelab/infra/apps/photos
+   sudo docker compose stop server
+   sudo docker exec photos-postgres psql -U postgres -d photos -Atc \
+     'select version(); select count(*) from asset; select count(*) from album; select count(*) from asset_face'
+   sudo docker exec photos-postgres pg_dumpall --clean --if-exists -U postgres \
+     | gzip | sudo tee /srv/homelab/appdata/photos/pg-upgrade.sql.gz >/dev/null
+   sudo gzip -t /srv/homelab/appdata/photos/pg-upgrade.sql.gz && ls -lh /srv/homelab/appdata/photos/pg-upgrade.sql.gz
+   sudo docker compose down
+   ```
+
+4. **Set the old data aside** (renamed, not deleted) and give the new major an
+   empty directory at the same path, so `compose.yaml` keeps its volume line:
+
+   ```bash
+   sudo mv /srv/homelab/appdata/photos/postgres /srv/homelab/appdata/photos/postgres-14
+   sudo install -d -m 0700 /srv/homelab/appdata/photos/postgres
+   ```
+
+5. **Change the image in the repo.** Open a PR that changes only the
+   `database` image in `apps/photos/compose.yaml` to `$NEW` (with its digest),
+   merge it, then pull on Core by hand since the timer is stopped:
+
+   ```bash
+   cd /srv/homelab/infra && git pull --ff-only
+   grep 'immich-app/postgres' apps/photos/compose.yaml
+   ```
+
+6. **Start only the database and restore into it.** The `sed` restores the
+   `search_path`, which Immich's extensions need (Immich's documented restore):
+
+   ```bash
+   cd /srv/homelab/infra/apps/photos
+   sudo docker compose up -d --wait database
+   sudo gunzip --stdout /srv/homelab/appdata/photos/pg-upgrade.sql.gz \
+     | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
+     | sudo docker exec -i photos-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=0 2>&1 \
+     | grep -E 'ERROR|FATAL' | sort | uniq -c
+   sudo docker exec photos-postgres vacuumdb -U postgres -d photos --analyze-in-stages
+   ```
+
+   Expect only `current user cannot be dropped` and `role "postgres" already
+   exists`: the fresh database already has that role. Anything else, stop and
+   roll back.
+
+7. **Verify before starting the app.** The version must be the new major and the
+   counts must match step 3 exactly:
+
+   ```bash
+   sudo docker exec photos-postgres psql -U postgres -d photos -Atc \
+     'select version(); select count(*) from asset; select count(*) from album; select count(*) from asset_face; select extname, extversion from pg_extension'
+   ```
+
+8. **Start photos and check it end to end:**
+
+   ```bash
+   cd /srv/homelab/infra
+   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/deploy photos
+   curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:2284/api/server/ping
+   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/reconcile --check
+   sudo systemctl start homelab-git-pull.timer
+   ```
+
+   Then open `https://photos.tailnet.example`, browse a few albums, run a
+   search, and open a face. That is the acceptance test, not the ping.
+
+9. **Clean up after a week of normal use:**
+
+   ```bash
+   sudo rm -rf /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/pg-upgrade.sql.gz
+   ```
+
+**Rollback** (any step from 4 on fails): the old data directory is untouched.
+
+```bash
+cd /srv/homelab/infra/apps/photos && sudo docker compose down
+sudo mv /srv/homelab/appdata/photos/postgres /srv/homelab/appdata/photos/postgres-failed
+sudo mv /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/postgres
+```
+
+Revert the image PR if it merged, `git pull --ff-only` on Core, run
+`scripts/deploy photos` with the lock setting above, and restart the timer.
 
 ## Machine learning
 
