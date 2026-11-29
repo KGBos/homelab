@@ -13,6 +13,20 @@ straight from it.
    `config/auto-deploy-apps.txt` whose inputs changed. Other apps deploy by
    hand: `sudo scripts/deploy <app>`.
 
+### Deploy button
+
+Actions → Deploy → Run workflow (on `master`). The **plan** job lists the
+commits, apps and image versions that changed since the last button deploy,
+with a compare link. Nothing touches Core until you approve the **apply** job
+(the `production` environment). It then runs `scripts/update <sha>` on Core
+over Tailscale: a fast-forward to exactly that commit, then `scripts/reconcile
+--auto` for the range. qbittorrent and stirling-pdf still deploy by hand.
+
+While the auto-deploy drop-in is installed the timer usually gets there first
+and the button finds nothing to do. Remove the drop-in to make the button the
+only path. Break-glass without GitHub:
+`sudo -n -u <checkout owner> scripts/update <sha>` on Core.
+
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
 not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 
@@ -25,7 +39,7 @@ not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 | `hosts/core/` | Firewall, Samba, Docker, apt sources, Tailscale services, systemd units |
 | `hosts/nexus/kopia-server-start` | Starts the Kopia repository server on Nexus |
 | `backups/` | Backup and restore payloads, restore runbooks and drill records |
-| `scripts/` | `deploy`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
+| `scripts/` | `deploy`, `update`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
 
 ## Common commands (on Core, from `/srv/homelab/infra`)
 

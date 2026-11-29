@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Fast-forward Core to one approved commit, then reconcile the apps it changed.
+#
+# The Deploy workflow runs this over SSH after the production approval:
+#   sudo -n -u <checkout owner> /srv/homelab/infra/scripts/update <sha> [<from>]
+# <from> is the last commit the workflow deployed successfully. When Core is
+# already at <sha> (a failed reconcile after the fast-forward, or the timer got
+# there first), reconcile still runs over <from>..<sha>, so pressing the button
+# again retries instead of reporting "nothing to deploy".
+# It runs as the checkout owner, the same account homelab-git-pull uses, so git
+# never writes root-owned files into the checkout and reconcile/deploy keep
+# their usual sudo -n calls.
+#
+# It deploys exactly <sha>: never a newer master, never a divergent history.
+# Exit codes: 0 deployed or already there; 1 refused or failed; 2 usage;
+# 73/75 from the shared mutator lock (75 means another mutator is running).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export GIT_OPTIONAL_LOCKS=0
+# shellcheck source=lib/core-apps.sh
+source "$ROOT/scripts/lib/core-apps.sh"
+# shellcheck source=lib/lock.sh
+source "$ROOT/scripts/lib/lock.sh"
+
+usage() {
+  cat <<'EOF'
+Fast-forward Core to one commit on origin/master and reconcile what it changed.
+Usage: scripts/update <sha> [<from sha>]   (full 40-character commits)
+EOF
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+esac
+sha_re='^[0-9a-f]{40}$'
+[[ ($# -eq 1 || $# -eq 2) && "$1" =~ $sha_re && "${2:-$1}" =~ $sha_re ]] || { usage >&2; exit 2; }
+target="$1"
+last_deployed="${2:-}"
+
+owner="$(stat -c %U "$ROOT" 2>/dev/null || stat -f %Su "$ROOT")"
+if [[ "$(id -un)" != "$owner" ]]; then
+  echo "Run as the checkout owner ($owner): sudo -n -u $owner $ROOT/scripts/update <sha>" >&2
+  exit 2
+fi
+
+# The same lock path as homelab-git-pull's auto-deploy drop-in, so a button
+# deploy and a timer tick never mutate Core at the same time. lock.sh would
+# otherwise fall back to /tmp, which the timer (PrivateTmp) never sees.
+export HL_MUTATOR_LOCK="${HL_MUTATOR_LOCK:-$(hl_runtime_root)/hl-mutator.lock}"
+lock_rc=0
+hl_acquire_mutator_lock || lock_rc=$?
+if [[ "$lock_rc" -ne 0 ]]; then
+  hl_report_mutator_lock_failure "$lock_rc"
+  exit "$lock_rc"
+fi
+
+git -C "$ROOT" fetch --quiet origin master
+if ! git -C "$ROOT" merge-base --is-ancestor "$target" origin/master 2>/dev/null; then
+  echo "Refusing ${target:0:7}: it is not on origin/master." >&2
+  exit 1
+fi
+
+from="$(git -C "$ROOT" rev-parse HEAD)"
+if [[ "$from" == "$target" ]]; then
+  if [[ -z "$last_deployed" || "$last_deployed" == "$target" ]]; then
+    echo "Core is already at ${target:0:7}; nothing to deploy."
+    exit 0
+  fi
+  echo "Core is already at ${target:0:7}; reconciling ${last_deployed:0:7}..${target:0:7} again."
+  exec "$ROOT/scripts/reconcile" --auto --from "$last_deployed" --to "$target"
+fi
+if git -C "$ROOT" merge-base --is-ancestor "$target" "$from"; then
+  echo "Refusing ${target:0:7}: Core is already past it at ${from:0:7}. Is the auto-deploy timer still on?" >&2
+  exit 1
+fi
+if ! git -C "$ROOT" merge-base --is-ancestor "$from" "$target"; then
+  echo "Refusing ${target:0:7}: Core's checkout (${from:0:7}) is not on master's history." >&2
+  exit 1
+fi
+if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; then
+  echo "Refusing ${target:0:7}: Core's checkout has local changes (git -C $ROOT status)." >&2
+  exit 1
+fi
+
+echo "Updating Core ${from:0:7} -> ${target:0:7}"
+git -C "$ROOT" merge --ff-only --quiet "$target"
+"$ROOT/scripts/reconcile" --auto --from "$from" --to "$target"
