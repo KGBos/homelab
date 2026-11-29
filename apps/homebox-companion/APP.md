@@ -10,7 +10,7 @@ verified: 2026-08-12
 
 # Homebox Companion contract
 
-- Private URL: `https://homebox-companion.tailebc581.ts.net`
+- Private URL: `https://homebox-companion.tailnet.example`
 - Tailscale service: `svc:homebox-companion` (`tcp:443`, `tag:homelab-service`)
 - Loopback listeners: Companion `127.0.0.1:8001`, ChatGPT helper `127.0.0.1:4010`
 - Serve backend: `http://127.0.0.1:3123` via `infra/apps/service-gateway`
@@ -36,7 +36,7 @@ or SMB.
 
 The container uses `network_mode: host` with `HBC_SERVER_HOST=127.0.0.1` so it
 can reach Homebox on `:7745`, the ChatGPT helper on `:4010`, and Colossus
-LM Studio on `100.110.16.88:1234`. It drops all capabilities and enables
+LM Studio on `192.0.2.12:1234`. It drops all capabilities and enables
 `no-new-privileges`.
 
 ## LLM path
@@ -90,7 +90,7 @@ scripts/serve status homebox-companion
 ## Current status
 
 `ONLINE` on Core. Canonical HTTPS is
-`https://homebox-companion.tailebc581.ts.net` via `svc:homebox-companion` and
+`https://homebox-companion.tailnet.example` via `svc:homebox-companion` and
 the service-gateway. Sign in with the Homebox account. AI calls go to the loopback ChatGPT
 OAuth helper (`127.0.0.1:4010` → `chatgpt/gpt-5.6-luna`); Colossus 26B is the
 persisted but currently unserved profile. The intended Colossus fallback is

@@ -13,7 +13,7 @@ services:
       PUID: "1000"
       PGID: "1000"
       TZ: America/Los_Angeles
-      BASE_URL: https://mealie.tailebc581.ts.net
+      BASE_URL: https://mealie.${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}
       DEFAULT_GROUP: Home
       DEFAULT_HOUSEHOLD: Family
       ALLOW_SIGNUP: "false"

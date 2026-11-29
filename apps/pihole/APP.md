@@ -10,10 +10,10 @@ verified: 2026-08-16
 
 # Pi-hole contract
 
-- Private URL: `https://pihole.tailebc581.ts.net`
+- Private URL: `https://pihole.tailnet.example`
 - Tailscale service: `svc:pihole` (`tcp:443`, `tag:homelab-service`)
 - Loopback listener (admin UI): `127.0.0.1:8089`
-- DNS listener: `0.0.0.0:53` (TCP and UDP) — tailnet `100.109.188.40` and LAN `<core-lan-ip>`
+- DNS listener: `0.0.0.0:53` (TCP and UDP) — tailnet `192.0.2.10` and LAN `<core-lan-ip>`
 - Serve backend: `http://127.0.0.1:3124` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/pihole`
 - Secrets: `/srv/homelab/secrets/pihole/pihole.env` (`FTLCONF_webserver_api_password`)
@@ -25,7 +25,7 @@ verified: 2026-08-16
 DNS ad blocking for Tailscale clients and the home LAN. The admin UI
 follows the usual loopback + named Tailscale Service path. DNS is a
 Decision 0001 exception: port 53 is published on `0.0.0.0` so both
-tailnet devices (`100.109.188.40`) and the Deco DHCP pool (`<core-lan-ip>`)
+tailnet devices (`192.0.2.10`) and the Deco DHCP pool (`<core-lan-ip>`)
 can use it as a nameserver. DHCP and NTP stay off.
 
 ## Storage contract
@@ -37,15 +37,15 @@ on NFS or SMB. The web password is a Git-ignored env file under
 
 The container uses Cloudflare (`1.1.1.1` / `1.0.0.1`) and Google (`8.8.8.8` / `8.8.4.4`)
 as Pi-hole upstreams and Cloudflare as its own resolvers so it cannot DNS-loop through Tailscale
-MagicDNS. FQDN forwarding sends `tailebc581.ts.net` to `100.100.100.100`.
+MagicDNS. FQDN forwarding sends `tailnet.example` to `100.100.100.100`.
 Reverse lookups for Tailscale CGNAT (`100.64.0.0/10`) use the four-field
 `dns.revServers` form `enabled,cidr,server,domain`. A missing domain is
 invalid and FTL skips the entry, so PTR queries never reach MagicDNS.
-The domain is `tailebc581.ts.net` (not empty): that emits
-`server=/tailebc581.ts.net/100.100.100.100`, not `server=//`.
+The domain is `tailnet.example` (not empty): that emits
+`server=/tailnet.example/100.100.100.100`, not `server=//`.
 `dns.domainNeeded` stays on so unqualified names are never forwarded.
 
-Preflight refuses to deploy if `tailscale ip -4` is not `100.109.188.40`
+Preflight refuses to deploy if `tailscale ip -4` differs from the `HL_PIHOLE_TAILSCALE_IP` in site.env
 (the tailnet nameserver identity). Compose publishes DNS on `0.0.0.0:53`,
 not that address alone. If the Tailscale IPv4 ever changes, update this
 contract and the Tailscale DNS nameserver together.
@@ -96,7 +96,7 @@ expect `ok`) before starting the container. See
 
 ## First login
 
-Open `https://pihole.tailebc581.ts.net/admin` (or loopback
+Open `https://pihole.tailnet.example/admin` (or loopback
 `http://127.0.0.1:8089/admin/`) and sign in with the password from
 `/srv/homelab/secrets/pihole/pihole.env`. Do not print that file into
 chat. Homepage's widget key is a Pi-hole v6 application password in
@@ -110,13 +110,13 @@ and `scripts/deploy pihole`.
 
 ## Tailnet DNS (operator)
 
-Tailscale global nameserver is Core's Tailscale IPv4 `100.109.188.40`, with
+Tailscale global nameserver is Core's Tailscale IPv4 `192.0.2.10`, with
 MagicDNS on and **Override local DNS** on. Set via the Tailscale DNS API
 (`POST /tailnet/-/dns/nameservers` and `/dns/configuration`) using
 `/srv/homelab/secrets/tailscale/api.env`. Do not add a public resolver
 alongside Pi-hole or ads will leak.
 
-Pi-hole forwards `tailebc581.ts.net` and Tailscale CGNAT reverse lookups to
+Pi-hole forwards `tailnet.example` and Tailscale CGNAT reverse lookups to
 `100.100.100.100` so MagicDNS names still resolve. The Pi-hole container
 itself uses Cloudflare, not Tailscale DNS, so it cannot loop.
 
@@ -148,10 +148,10 @@ sudo tailscale serve --yes --service=svc:pihole --https=443 http://127.0.0.1:312
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8089/admin/
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3124/admin/
-dig +short +time=2 +tries=1 @100.109.188.40 pi.hole
-dig +tcp +short +time=2 +tries=1 @100.109.188.40 pi.hole
+dig +short +time=2 +tries=1 @192.0.2.10 pi.hole
+dig +tcp +short +time=2 +tries=1 @192.0.2.10 pi.hole
 dig +short +time=2 +tries=1 @<core-lan-ip> example.com
-dig +short +time=2 +tries=1 -x 100.109.188.40 @100.109.188.40
+dig +short +time=2 +tries=1 -x 192.0.2.10 @192.0.2.10
 scripts/serve status pihole
 ```
 
@@ -172,7 +172,7 @@ scripts/seed-kuma
 ## Current status
 
 Deployed on Core 2026-08-16. `svc:pihole` is `ONLINE` (admin HTTPS 302 at
-`https://pihole.tailebc581.ts.net`, root redirects to `/admin/`). DNS
-UDP and TCP answer on `100.109.188.40:53` (tailnet nameserver, MagicDNS
+`https://pihole.tailnet.example`, root redirects to `/admin/`). DNS
+UDP and TCP answer on `192.0.2.10:53` (tailnet nameserver, MagicDNS
 + override-local-DNS) and on LAN `<core-lan-ip>:53` (Deco). Gravity blocks
 (`doubleclick.net` → `0.0.0.0`). Admin ONLINE is not a DNS health signal.

@@ -24,8 +24,14 @@ fi
 retired_sql="$(kuma_sql_name_list "$KUMA_RETIRED_MONITORS")"
 [[ -n "$retired_sql" ]] || retired_sql="NULL"
 
-sqlite3 "$DB" <<SQL
-$(cat <<'STATIC_SQL'
+site_env=${HL_SITE_ENV:-/srv/homelab/site/site.env}
+source "$site_env"
+if [[ ! ${HL_TAILNET_DNS:-} =~ ^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$ ]]; then
+  echo "Set a valid HL_TAILNET_DNS in site.env" >&2
+  exit 1
+fi
+
+seed_sql="$(cat <<'STATIC_SQL'
 PRAGMA foreign_keys = ON;
 
 CREATE TEMP TABLE seed_http (
@@ -54,24 +60,24 @@ INSERT INTO seed_http (name, url, ignore_tls, accepted) VALUES
   ('qBittorrent',             'http://127.0.0.1:8180/',                    0, '["200-399","401"]'),
   ('Uptime Kuma',             'http://127.0.0.1:3002/',                    0, '["200-399"]'),
   ('Cockpit Core',             'https://127.0.0.1:9090/',                   1, '["200-399"]'),
-  ('Actual Budget (public)',  'https://actual-budget.tailebc581.ts.net/health', 0, '["200-299"]'),
-  ('Vaultwarden (public)',    'https://vaultwarden.tailebc581.ts.net/alive', 0, '["200-299"]'),
-  ('Paperless (public)',      'https://paperless.tailebc581.ts.net/',      0, '["200-399"]'),
-  ('Stirling PDF (public)',   'https://stirling-pdf.tailebc581.ts.net/',   0, '["200-399"]'),
-  ('Homebox (public)',        'https://homebox.tailebc581.ts.net/api/v1/status', 0, '["200-299"]'),
-  ('Homebox Companion (public)', 'https://homebox-companion.tailebc581.ts.net/api/version', 0, '["200-299"]'),
-  ('Mealie (public)',         'https://mealie.tailebc581.ts.net/api/app/about', 0, '["200-299"]'),
-  ('Home Assistant (public)', 'https://home-assistant.tailebc581.ts.net/manifest.json', 0, '["200-399"]'),
-  ('Homepage (public)',       'https://homepage.tailebc581.ts.net/',       0, '["200-399"]'),
-  ('Beszel (public)',         'https://beszel.tailebc581.ts.net/',         0, '["200-399"]'),
-  ('Immich (public)',         'https://immich.tailebc581.ts.net/api/server/ping', 0, '["200-299"]'),
-  ('Photos (public)',         'https://photos.tailebc581.ts.net/api/server/ping', 0, '["200-299"]'),
-  ('UpSnap (public)',         'https://upsnap.tailebc581.ts.net/',         0, '["200-399"]'),
-  ('Pi-hole (public)',        'https://pihole.tailebc581.ts.net/admin/',   0, '["200-399"]'),
-  ('Uptime Kuma (public)',    'https://uptime-kuma.tailebc581.ts.net/',    0, '["200-399"]'),
-  ('qBittorrent (public)',    'https://qbittorrent.tailebc581.ts.net/',    0, '["200-399","401"]'),
-  ('ComfyUI Colossus',        'https://comfyui-colossus.tailebc581.ts.net/system_stats', 0, '["200-299"]'),
-  ('ComfyUI Mainframe',       'https://comfyui-mainframe.tailebc581.ts.net/system_stats', 0, '["200-299"]');
+  ('Actual Budget (public)',  'https://actual-budget.tailnet.example/health', 0, '["200-299"]'),
+  ('Vaultwarden (public)',    'https://vaultwarden.tailnet.example/alive', 0, '["200-299"]'),
+  ('Paperless (public)',      'https://paperless.tailnet.example/',      0, '["200-399"]'),
+  ('Stirling PDF (public)',   'https://stirling-pdf.tailnet.example/',   0, '["200-399"]'),
+  ('Homebox (public)',        'https://homebox.tailnet.example/api/v1/status', 0, '["200-299"]'),
+  ('Homebox Companion (public)', 'https://homebox-companion.tailnet.example/api/version', 0, '["200-299"]'),
+  ('Mealie (public)',         'https://mealie.tailnet.example/api/app/about', 0, '["200-299"]'),
+  ('Home Assistant (public)', 'https://home-assistant.tailnet.example/manifest.json', 0, '["200-399"]'),
+  ('Homepage (public)',       'https://homepage.tailnet.example/',       0, '["200-399"]'),
+  ('Beszel (public)',         'https://beszel.tailnet.example/',         0, '["200-399"]'),
+  ('Immich (public)',         'https://immich.tailnet.example/api/server/ping', 0, '["200-299"]'),
+  ('Photos (public)',         'https://photos.tailnet.example/api/server/ping', 0, '["200-299"]'),
+  ('UpSnap (public)',         'https://upsnap.tailnet.example/',         0, '["200-399"]'),
+  ('Pi-hole (public)',        'https://pihole.tailnet.example/admin/',   0, '["200-399"]'),
+  ('Uptime Kuma (public)',    'https://uptime-kuma.tailnet.example/',    0, '["200-399"]'),
+  ('qBittorrent (public)',    'https://qbittorrent.tailnet.example/',    0, '["200-399","401"]'),
+  ('ComfyUI Colossus',        'https://comfyui-colossus.tailnet.example/system_stats', 0, '["200-299"]'),
+  ('ComfyUI Mainframe',       'https://comfyui-mainframe.tailnet.example/system_stats', 0, '["200-299"]');
 
 CREATE TEMP TABLE seed_ping (
   name TEXT NOT NULL,
@@ -80,10 +86,10 @@ CREATE TEMP TABLE seed_ping (
 
 -- Tailscale MagicDNS from Core.
 INSERT INTO seed_ping (name, hostname) VALUES
-  ('Host Nexus',  'nexus.tailebc581.ts.net'),
-  ('Host Core',       'core.tailebc581.ts.net'),
-  ('Host Mainframe', 'mainframe.tailebc581.ts.net'),
-  ('Host Colossus',  'colossus.tailebc581.ts.net');
+  ('Host Nexus',  'nexus.tailnet.example'),
+  ('Host Core',       'core.tailnet.example'),
+  ('Host Mainframe', 'mainframe.tailnet.example'),
+  ('Host Colossus',  'colossus.tailnet.example');
 
 CREATE TEMP TABLE seed_dns (
   name TEXT NOT NULL,
@@ -97,7 +103,10 @@ INSERT INTO seed_dns (name, hostname, resolver) VALUES
 -- Rename leftover Monolith host monitor before insert (idempotent seed).
 UPDATE monitor SET name = 'Host Nexus' WHERE name = 'Host Monolith';
 STATIC_SQL
-)
+)"
+
+sqlite3 "$DB" <<SQL
+${seed_sql//tailnet.example/$HL_TAILNET_DNS}
 
 -- Retire names from owned-monitors.txt. Generated; this SQL is not the inventory.
 UPDATE monitor SET active = 0 WHERE name IN ($retired_sql);

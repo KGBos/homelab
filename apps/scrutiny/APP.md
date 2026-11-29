@@ -10,7 +10,7 @@ verified: pending
 
 # Scrutiny contract
 
-- Private URL: `https://scrutiny.tailebc581.ts.net`
+- Private URL: `https://scrutiny.tailnet.example`
 - Tailscale service: `svc:scrutiny`
 - Loopback listener: `127.0.0.1:8084`
 - Serve backend: `http://127.0.0.1:8084`
@@ -56,7 +56,7 @@ sudo tailscale serve --yes --service=svc:scrutiny --https=443 http://127.0.0.1:8
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8084/   # expect 200
 scripts/serve status scrutiny                                            # expect ONLINE after live onboarding
-curl -fsS -o /dev/null -w '%{http_code}\n' https://scrutiny.tailebc581.ts.net/
+curl -fsS -o /dev/null -w '%{http_code}\n' https://scrutiny.tailnet.example/
 ```
 
 Repository onboarding does not establish live service state. Record a real

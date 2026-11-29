@@ -10,7 +10,7 @@ verified: 2026-08-24
 
 # Home Assistant contract
 
-- Private URL: `https://home-assistant.tailebc581.ts.net`
+- Private URL: `https://home-assistant.tailnet.example`
 - Tailscale service: `svc:home-assistant`
 - HTTP listener: `0.0.0.0:8123` (Decision 0001 LAN exception so WiFi and other
   LAN devices can open Home Assistant's HTTP server; host networking also binds
@@ -58,11 +58,11 @@ scripts/serve status home-assistant
 
 ## Current status
 
-Deployed on Core 2026-08-25. `svc:home-assistant` is **ONLINE** (`https://home-assistant.tailebc581.ts.net`). Reverse proxy verified via `service-gateway` `:3125`. Private ingress only for remote humans: no public Funnel is configured for this app (verified 2026-10-05, #168). The HTTP server bind is the LAN exception in [Decision 0001](https://github.com/KGBos/homelab-infra/blob/master/docs/architecture/decisions/0001-core-layout-and-private-exposure.md).
+Deployed on Core 2026-08-25. `svc:home-assistant` is **ONLINE** (`https://home-assistant.tailnet.example`). Reverse proxy verified via `service-gateway` `:3125`. Private ingress only for remote humans: no public Funnel is configured for this app (verified 2026-10-05, #168). The HTTP server bind is the LAN exception in [Decision 0001](https://github.com/KGBos/homelab-infra/blob/master/docs/architecture/decisions/0001-core-layout-and-private-exposure.md).
 
 ## HTTP listener (intended)
 
-Leon recorded on 2026-10-08 that Home Assistant must **not** bind HTTP only to
+the operator recorded on 2026-10-08 that Home Assistant must **not** bind HTTP only to
 loopback ([#323](https://github.com/KGBos/homelab-infra/issues/323)). LAN and
 WiFi devices must be able to open the HTTP server without that bind causing
 unexpected inbound failures (Cast local media, battery Shelly WebSocket, Sonos
@@ -81,7 +81,7 @@ settings migrate to UI storage and are ignored after migration. See the
 Saving a Listen addresses change restarts Home Assistant and asks an
 administrator to confirm within five minutes. That window is also automatic
 rollback: if the change is not confirmed, Home Assistant restores the prior
-settings. Do not change this UI setting unless Leon separately authorizes that
+settings. Do not change this UI setting unless the operator separately authorizes that
 live edit.
 
 Keep `network_mode: host`: the native LiteLLM integration depends on reaching
@@ -93,7 +93,7 @@ this contract.
 The all-interfaces HTTP bind is not a UFW allow. Core's default incoming policy
 is deny. The 2026-10-09 read-only check found no UFW allow for TCP `8123` and a
 LAN connect from `<client-lan-ip>` to `<core-lan-ip>:8123` timed out, while
-`https://home-assistant.tailebc581.ts.net/` returned HTTPS 200. Adding or
+`https://home-assistant.tailnet.example/` returned HTTPS 200. Adding or
 removing firewall rules for `:8123` is a separate live change and is not
 authorized by this contract.
 
@@ -119,7 +119,7 @@ from inside the running container.
 
 The live Home Assistant state has a `litellm` config entry with the
 `gemma4:e2b` conversation agent, Home Assistant control enabled in Assist mode,
-and the default pipeline selecting `conversation.gemma4_e2b`. Leon verified an
+and the default pipeline selecting `conversation.gemma4_e2b`. the operator verified an
 Assist request that turned the lights on and another that turned them off; Core
 LiteLLM logs show successful authenticated chat-completion responses.
 
@@ -140,5 +140,5 @@ Completion gate:
 3. Verify a text/voice Assist request, one exposed-entity control, and the
    LiteLLM request log on Core. Record the observed result here and in the
    backlog before marking AI-01 complete. **Live: complete — bidirectional
-   light control confirmed by Leon and authenticated chat-completion responses
+   light control confirmed by the operator and authenticated chat-completion responses
    recorded on Core.**

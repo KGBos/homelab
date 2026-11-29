@@ -1,6 +1,6 @@
 #!/bin/bash
 # Kopia snapshot of ONE Core vault source. Runs as root.
-# Identity: leon@core via the dedicated client config.
+# Identity comes from the dedicated Core client config.
 #
 # Usage: kopia-vault-snapshot.sh <unit>
 #

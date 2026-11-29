@@ -10,7 +10,7 @@ verified: 2026-08-10
 
 # UpSnap contract
 
-- Private URL: `https://upsnap.tailebc581.ts.net`
+- Private URL: `https://upsnap.tailnet.example`
 - Tailscale service: `svc:upsnap`
 - Loopback listener: `127.0.0.1:8095`
 - Serve backend: `http://127.0.0.1:3117` via `infra/apps/service-gateway`
@@ -34,7 +34,7 @@ UpSnap uses host networking because Wake-on-LAN broadcasts must leave Core on th
 
 ## Reachability recovery rule
 
-If Mainframe or Colossus does not answer an expected SSH, Tailscale, or application-health check, send the configured UpSnap Wake-on-LAN action first and wait for the host to rejoin the LAN and Tailscale before treating the workload as failed. Mainframe can be woken for routine managed-workload recovery. Colossus is shared and must not be woken unless Leon has authorized that use. A failed wake is investigated as a power or network problem before changing application configuration.
+If Mainframe or Colossus does not answer an expected SSH, Tailscale, or application-health check, send the configured UpSnap Wake-on-LAN action first and wait for the host to rejoin the LAN and Tailscale before treating the workload as failed. Mainframe can be woken for routine managed-workload recovery. Colossus is shared and must not be woken unless the operator has authorized that use. A failed wake is investigated as a power or network problem before changing application configuration.
 
 ## Delegated user access
 
@@ -52,15 +52,15 @@ He cannot create devices or edit device groups. The Power permission covers the 
 
 UpSnap executes each configured shutdown string as shell inside its container. Do not use `sshpass`, plaintext passwords, disabled host-key checking, a Docker socket mount, or an unrestricted SSH private key.
 
-Shutdown is enabled only after each target has a dedicated key whose remote authorization is restricted to one exact poweroff action. Host keys are pinned. Each host is tested separately while Leon is present, and Colossus ownership/availability is checked before shutdown.
+Shutdown is enabled only after each target has a dedicated key whose remote authorization is restricted to one exact poweroff action. Host keys are pinned. Each host is tested separately while the operator is present, and Colossus ownership/availability is checked before shutdown.
 
 Mainframe's UpSnap shutdown command must explicitly use the pinned host-key file, dedicated key, and fixed Tailscale address:
 
 ```text
-ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/app/known_hosts -i /run/secrets/upsnap_shutdown_key leonk@100.107.176.71 shutdown
+ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/app/known_hosts -i /run/secrets/upsnap_shutdown_key operator@192.0.2.11 shutdown
 ```
 
-Colossus uses the same options with `leonk@100.110.16.88`. The shutdown path deliberately does not use `{{ DEVICE_IP }}` because the device records use LAN addresses for ping and Wake-on-LAN, while Windows SSH is reached privately over Tailscale.
+Colossus uses the same options with `operator@192.0.2.12`. The shutdown path deliberately does not use `{{ DEVICE_IP }}` because the device records use LAN addresses for ping and Wake-on-LAN, while Windows SSH is reached privately over Tailscale.
 
 The word `shutdown` is only a request marker. Each Windows `authorized_keys` entry must ignore the requested command and force one reviewed `Stop-Computer -Force` action. Do not install the key without that forced-command restriction.
 

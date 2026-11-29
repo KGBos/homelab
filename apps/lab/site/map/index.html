@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Map · Lab</title>
-  <meta name="description" content="Service map for Leon’s lab. Same links as the launchpad; kept for recovery.">
+  <meta name="description" content="Service map for the homelab. Same links as the launchpad; kept for recovery.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
@@ -20,14 +20,14 @@
 
     <main class="page">
       <h1>Map</h1>
-      <p class="intro">Same links as the launchpad. Kept for bookmarks and recovery. Prefer <a href="https://homepage.tailebc581.ts.net/">Homepage</a> for live widgets.</p>
+      <p class="intro">Same links as the launchpad. Kept for bookmarks and recovery. Prefer <a href="https://homepage.<!--# echo var="hl_tailnet_dns" -->/">Homepage</a> for live widgets.</p>
 
       <div class="launchpad">
         <!--#include virtual="/includes/launchpad.html" -->
       </div>
 
       <div class="note">
-        <p><a href="https://uptime-kuma.tailebc581.ts.net/status/homelab">Live pulse</a> — Uptime Kuma status page for operational up/down.</p>
+        <p><a href="https://uptime-kuma.<!--# echo var="hl_tailnet_dns" -->/status/homelab">Live pulse</a> — Uptime Kuma status page for operational up/down.</p>
         <p>Media libraries live on Helix over SMB, so the *arr apps depend on that share being mounted. Colossus is out of the active visitor path and may be asleep.</p>
       </div>
     </main>

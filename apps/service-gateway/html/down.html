@@ -84,8 +84,8 @@
       <h1 class="headline"><!--# echo var="svc_name" default="This service" --> isn’t answering.</h1>
       <p class="lede">Core and Tailscale are reachable — this app’s backend on Core is not. If you see the browser’s own connection-failed page instead, the host or Tailscale path is down.</p>
       <div class="cta">
-        <a href="https://lab.tailebc581.ts.net/">Back to Lab</a>
-        <a class="secondary" href="https://uptime-kuma.tailebc581.ts.net/status/homelab">Live pulse</a>
+        <a href="https://lab.<!--# echo var="hl_tailnet_dns" -->/">Back to Lab</a>
+        <a class="secondary" href="https://uptime-kuma.<!--# echo var="hl_tailnet_dns" -->/status/homelab">Live pulse</a>
       </div>
     </header>
   </div>

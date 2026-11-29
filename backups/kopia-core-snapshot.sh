@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scheduled Kopia snapshots for core (runs as root).
-# Identity: leon@core via dedicated client config (leons interactive config stays leon@nexus).
+# Identity: Dedicated Core client config is separate from the interactive backup server config.
 # Sources: /srv/homelab/appdata, newest stamp recovery set, /root/.config/porkbun.env
 set -euo pipefail
 

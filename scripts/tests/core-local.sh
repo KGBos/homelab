@@ -21,7 +21,7 @@ grep -Fq 'KOPIA_PASSWORD must be set' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq 'KOPIA_SERVER_PASSWORD must be set' "$ROOT/hosts/nexus/kopia-server-start"
 ! grep -Fq -- '--password=' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:22: forbidden match present" >&2; exit 1; }
 ! grep -Fq -- '--server-password=' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:23: forbidden match present" >&2; exit 1; }
-grep -Fq -- '--config-file="/Users/leon/Library/Application Support/kopia/repository.config"' "$ROOT/hosts/nexus/kopia-server-start"
+grep -Fq -- '--config-file="${HOME}/Library/Application Support/kopia/repository.config"' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq -- '--cache-directory="${CACHE_DIRECTORY}"' "$ROOT/hosts/nexus/kopia-server-start"
 # Core reaches this server over the tailnet, so it must bind the tailnet
 # address. A loopback (127.0.0.1) bind looks healthy on Nexus and silently
@@ -32,7 +32,7 @@ grep -Fq 'Tailscale IPv4 address is unavailable' "$ROOT/hosts/nexus/kopia-server
 ! grep -Eq -- '--address=https://(127\.0\.0\.1|localhost)' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:32: forbidden match present" >&2; exit 1; }
 grep -Fq -- '--tls-cert-file="${CERT_FILE}"' "$ROOT/hosts/nexus/kopia-server-start"
 grep -Fq -- '--tls-key-file="${KEY_FILE}"' "$ROOT/hosts/nexus/kopia-server-start"
-grep -Fq -- '--server-username=leon' "$ROOT/hosts/nexus/kopia-server-start"
+grep -Fq -- '--server-username="${KOPIA_SERVER_USERNAME:-$(id -un)}"' "$ROOT/hosts/nexus/kopia-server-start"
 ! grep -Fq -- '--insecure' "$ROOT/hosts/nexus/kopia-server-start" || { echo "core-local.sh:36: forbidden match present" >&2; exit 1; }
 
 if grep -Eq '\b(ssh|rsync)\b' "$ROOT/scripts/deploy" "$ROOT/scripts/status" "$ROOT/scripts/new" "$ROOT/scripts/seed-kuma" "$ROOT/scripts/reconcile"; then
@@ -117,7 +117,7 @@ photos_networks="$(sed -n '/^networks:/,$p' "$ROOT/apps/photos/compose.yaml")"
 grep -Fq 'external: true' <<<"$immich_networks"
 # photos uses the remote ML service on Mainframe; it must not join the local
 # immich-ml bridge network.
-grep -Fq 'IMMICH_MACHINE_LEARNING_URL: https://mainframe.tailebc581.ts.net:8450' "$ROOT/apps/photos/compose.yaml"
+grep -Fq 'IMMICH_MACHINE_LEARNING_URL: "${HL_PHOTOS_ML_URL:?Set HL_PHOTOS_ML_URL in the project .env}"' "$ROOT/apps/photos/compose.yaml"
 ! grep -Fq 'immich-ml' <<<"$photos_networks" || { echo "core-local.sh:121: forbidden match present" >&2; exit 1; }
 ! grep -Fq 'docker network create immich-ml' "$ROOT/apps/photos/operations/preflight" || { echo "core-local.sh:122: forbidden match present" >&2; exit 1; }
 grep -Fq 'cpu_shares: 512' "$ROOT/apps/photos/compose.yaml"
@@ -229,7 +229,7 @@ grep -Fq 'REPLICATE_REMOTE=0' "$ROOT/backups/backup.env.example"
 grep -Fq 'HOSTNAME: "127.0.0.1"' "$ROOT/apps/homepage/compose.yaml"
 # Pi-hole v6 skips dns.revServers entries that omit the domain field.
 pihole_rev="$(sed -n 's/.*FTLCONF_dns_revServers: "\([^"]*\)".*/\1/p' "$ROOT/apps/pihole/compose.yaml")"
-if [[ "$pihole_rev" != "true,100.64.0.0/10,100.100.100.100,tailebc581.ts.net" ]]; then
+if [[ "$pihole_rev" != 'true,100.64.0.0/10,100.100.100.100,${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}' ]]; then
   echo "Pi-hole FTLCONF_dns_revServers must be enabled,cidr,server,domain (got '${pihole_rev:-missing}')" >&2
   exit 1
 fi

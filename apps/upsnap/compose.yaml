@@ -11,7 +11,12 @@ services:
       - /srv/homelab/secrets/upsnap/upsnap.env
     volumes:
       - /srv/homelab/appdata/upsnap:/app/pb_data
-      - /srv/homelab/infra/apps/upsnap/known_hosts:/app/known_hosts:ro
+      - type: bind
+        source: /srv/homelab/site/upsnap-known-hosts
+        target: /app/known_hosts
+        read_only: true
+        bind:
+          create_host_path: false
       - /srv/homelab/secrets/upsnap/id_ed25519:/run/secrets/upsnap_shutdown_key:ro
     cap_drop:
       - ALL

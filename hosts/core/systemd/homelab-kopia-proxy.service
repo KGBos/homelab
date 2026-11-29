@@ -6,7 +6,8 @@ After=network-online.target tailscaled.service
 [Service]
 Type=simple
 DynamicUser=true
-ExecStart=/usr/bin/socat TCP-LISTEN:51517,bind=127.0.0.1,reuseaddr,fork TCP:nexus.tailebc581.ts.net:51516,connect-timeout=5
+EnvironmentFile=/srv/homelab/site/kopia-proxy.env
+ExecStart=/usr/bin/socat TCP-LISTEN:51517,bind=127.0.0.1,reuseaddr,fork TCP:${KOPIA_SERVER_HOST}:51516,connect-timeout=5
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true

@@ -11,11 +11,11 @@ DST="/srv/homelab/appdata/homepage"
 # Widget credentials (idempotent; never prints values).
 "$ROOT/apps/homepage/operations/provision-widget-secrets"
 
-sudo -n install -d -o leon -g leon -m 0755 "$DST"
+sudo -n install -d -o 1000 -g 1000 -m 0755 "$DST"
 shopt -s nullglob
 for f in "$SRC"/*.yaml "$SRC"/*.yml; do
   base="$(basename "$f")"
-  sudo -n install -o leon -g leon -m 0644 "$f" "$DST/$base"
+  sudo -n install -o 1000 -g 1000 -m 0644 "$f" "$DST/$base"
 done
 if [[ -z "${HL_QUIET:-}" || -n "${HL_VERBOSE:-}" ]]; then
   echo "homepage: synced config from $SRC -> $DST"

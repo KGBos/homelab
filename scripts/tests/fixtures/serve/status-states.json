@@ -1,6 +1,6 @@
 {
   "Self": {
-    "DNSName": "core.tailebc581.ts.net.",
+    "DNSName": "core.tailnet.example.",
     "CapMap": {
       "services/beta": [{"Name": "svc:beta", "Ports": ["tcp:443"]}],
       "services/gamma": [{"Name": "svc:gamma", "Ports": ["tcp:443"]}],

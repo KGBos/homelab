@@ -21,3 +21,48 @@ keys, SSH keys, Docker credentials, or application secrets.
 The panel services (`1panel-*`), Arcane, and Coolify are deliberately absent.
 Their retirement is a separate, reversible live operation; these files do not
 stop or delete anything by themselves.
+
+## Site settings
+
+Before merging a change that introduces this layout on an existing Core, create
+`/srv/homelab/site` as root with mode `0750` and group `1000`. Write
+`site.env` there with mode `0640` and group `1000`. Use the
+[example](../../config/site.env.example) to record your tailnet DNS suffix,
+the Pi-hole address configured in Tailscale DNS, and the current Photos ML URL.
+The Pi-hole address must agree with `tailscale ip -4` on Core.
+
+For the seven Compose projects below, set the keys their Compose files use in
+the project's ignored `.env`. When no `.env` exists, point a symlink at the
+shared file. Preserve any existing project settings.
+
+```bash
+cd /srv/homelab/infra
+for app in homebox-companion homepage mealie paperless photos pihole vaultwarden; do
+  if [ ! -e "apps/$app/.env" ] && [ ! -L "apps/$app/.env" ]; then
+    ln -s /srv/homelab/site/site.env "apps/$app/.env"
+  fi
+done
+```
+
+Also prepare these files under `/srv/homelab/site`:
+
+| File | Contents |
+| --- | --- |
+| `tailnet.conf` | One Nginx `map` directive, such as `map "" $hl_tailnet_dns { default tailnet.example; }`, using the same suffix as `site.env`. Lab and the gateway use this for their HTML links. |
+| `upsnap-known-hosts` | The existing pinned UpSnap host keys. Copy `apps/upsnap/known_hosts` from the pre-migration checkout before it is removed. On a fresh setup, verify fingerprints out of band before adding pins. |
+| `beszel-agent.env` | `HUB_URL=https://beszel.tailnet.example`, using the actual Beszel address. |
+| `kopia-proxy.env` | `KOPIA_SERVER_HOST=backup-host.tailnet.example`, using the current Kopia server hostname. |
+
+The last two files are needed when installing the matching systemd unit
+templates. For the Git pull service, set `User` and `Group` in a local
+drop-in to match the account that owns the checkout. On a Samba reinstall,
+set the permitted Unix user in both shares before installing the sample.
+
+The encrypted backup stamp includes the site directory when it exists.
+Restore it with its original permissions, then recreate the ignored Compose
+links. On the backup Mac, the Kopia launcher uses the running account's home
+directory. Set `KOPIA_SERVER_USERNAME` in its existing `server.env` when the
+repository server login differs from the local account.
+
+Validate affected Compose projects with `docker compose config --quiet` from
+each project directory before enabling automatic deploys from this revision.

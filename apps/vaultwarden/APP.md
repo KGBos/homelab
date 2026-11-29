@@ -10,7 +10,7 @@ verified: 2026-08-10
 
 # Vaultwarden contract
 
-- Private URL: `https://vaultwarden.tailebc581.ts.net`
+- Private URL: `https://vaultwarden.tailnet.example`
 - Tailscale service: `svc:vaultwarden`
 - Loopback listener: `127.0.0.1:8222`
 - Serve backend: `http://127.0.0.1:3120` via `infra/apps/service-gateway`
@@ -29,11 +29,11 @@ and enables `no-new-privileges`.
 
 ## First login
 
-1. Open `https://vaultwarden.tailebc581.ts.net` and create the first account
+1. Open `https://vaultwarden.tailnet.example` and create the first account
    while `SIGNUPS_ALLOWED=true`.
 2. After the account exists, set `SIGNUPS_ALLOWED: "false"` in
    `compose.yaml`, redeploy, and keep invitations for any later users.
-3. Admin panel: `https://vaultwarden.tailebc581.ts.net/admin` — token is
+3. Admin panel: `https://vaultwarden.tailnet.example/admin` — token is
    `ADMIN_TOKEN` in the secrets file (do not commit or paste it).
 
 Saving settings in `/admin` writes `config.json`, which then overrides matching
@@ -56,6 +56,6 @@ scripts/serve status vaultwarden
 
 ## Current status
 
-`ONLINE` on Core. Canonical HTTPS is `https://vaultwarden.tailebc581.ts.net`
+`ONLINE` on Core. Canonical HTTPS is `https://vaultwarden.tailnet.example`
 via `svc:vaultwarden` and the service-gateway. Signups remain allowed until the
 first account is created.

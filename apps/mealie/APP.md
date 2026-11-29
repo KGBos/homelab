@@ -10,7 +10,7 @@ verified: 2026-11-28
 
 # Mealie contract
 
-- Private URL: `https://mealie.tailebc581.ts.net`
+- Private URL: `https://mealie.tailnet.example`
 - Tailscale service: `svc:mealie`
 - Loopback listener: `127.0.0.1:9925`
 - Serve backend: `http://127.0.0.1:9925` (direct service route)
@@ -70,7 +70,7 @@ sudo tailscale serve --yes --service=svc:mealie --https=443 http://127.0.0.1:992
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9925/api/app/about
 scripts/serve status mealie
-curl -fsS -o /dev/null -w '%{http_code}\n' https://mealie.tailebc581.ts.net/api/app/about
+curl -fsS -o /dev/null -w '%{http_code}\n' https://mealie.tailnet.example/api/app/about
 ```
 
 Verified 2026-11-28: deployed on Core, `svc:mealie` defined and advertised

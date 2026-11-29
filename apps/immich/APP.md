@@ -10,7 +10,7 @@ verified: 2026-09-20
 
 # Immich contract
 
-- Private URL: `https://immich.tailebc581.ts.net`
+- Private URL: `https://immich.tailnet.example`
 - Tailscale service: `svc:immich`
 - Loopback listener: `127.0.0.1:2283`
 - Serve backend: `http://127.0.0.1:3112` via `infra/apps/service-gateway`
@@ -65,7 +65,7 @@ The data copy and database restore are performed before changing the Tailscale r
 
 Immich 3.2.2 is the live user-facing instance on Core at `127.0.0.1:2283` and `svc:immich`. The Photos split is staged separately and does not replace this route until its database backup, application behavior, and service cutover have been verified with a rollback path.
 
-The prior `https://monolith.tailebc581.ts.net:2284` Serve route is disabled. All four Nexus Immich containers are stopped, but their Compose definitions, `immich_postgres_data` volume, and EVO media remain intact for rollback.
+The prior `https://monolith.tailnet.example:2284` Serve route is disabled. All four Nexus Immich containers are stopped, but their Compose definitions, `immich_postgres_data` volume, and EVO media remain intact for rollback.
 
 The 2026-08-29 audit recorded the retired Restic repository as missing. That
 Restic service and helper remain historical artifacts and are not the active

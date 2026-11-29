@@ -2,7 +2,7 @@
 
 Exports Vault (`/srv/vault`) and the old Kopia snapshots over SMB for operator
 access. No share exports `/`: the writable `root` share was removed on
-2026-11-28 because it let one SMB password rewrite anything `leon` can write. This is not a
+2026-11-28 because it let one SMB password rewrite anything `operator` can write. This is not a
 Tailscale Service — clients connect directly to Core's MagicDNS name on port
 445 across the tailnet.
 
@@ -10,13 +10,15 @@ Tailscale Service — clients connect directly to Core's MagicDNS name on port
 
 | Item | Value |
 | --- | --- |
-| Shares | `Vault` → `/srv/vault` (writable); `KopiaBrowse` → `/home/leon/kopia-browse` (read-only) |
-| Auth | Samba user `leon` (password independent of Unix login) |
+| Shares | `Vault` → `/srv/vault` (writable); `KopiaBrowse` → `/home/operator/kopia-browse` (read-only) |
+| Auth | Samba user `operator` (password independent of Unix login) |
 | Network | `hosts allow` limited to `100.64.0.0/10` (+ loopback); UFW `445/tcp` from the same range. Samba cannot bind `tailscale0` (non-broadcast / POINTOPOINT), so listen is `*:445` with those filters. |
 | Firewall | UFW `445/tcp` from `100.64.0.0/10` only |
-| Privilege | Session maps to Unix `leon`; no `force user = root` |
+| Privilege | Session maps to Unix `operator`; no `force user = root` |
 
-Writable only where Unix permissions allow `leon`.
+Set the actual SMB account in each `valid users` entry before installing the sample.
+
+Writable only where Unix permissions allow `operator`.
 
 ## Install / apply
 
@@ -35,16 +37,16 @@ sudo ufw allow proto tcp from 100.64.0.0/10 to any port 445 comment 'smb-tailnet
 Set or reset the Samba password (does not change the Unix password):
 
 ```bash
-sudo smbpasswd -a leon
+sudo smbpasswd -a operator
 ```
 
 ## Connect
 
 From another Tailscale device:
 
-- macOS Finder: `smb://core.tailebc581.ts.net/Vault` (user `leon`)
-- Windows: `\\core.tailebc581.ts.net\Vault`
-- CLI: `smbclient //core.tailebc581.ts.net/Vault -U leon`
+- macOS Finder: `smb://core.tailnet.example/Vault` (user `operator`)
+- Windows: `\\core.tailnet.example\Vault`
+- CLI: `smbclient //core.tailnet.example/Vault -U operator`
 
 ## Verify
 
@@ -52,8 +54,8 @@ From another Tailscale device:
 sudo testparm -s
 systemctl is-active smbd
 ss -tlnp | grep ':445'
-smbclient -L //127.0.0.1 -U leon
-smbclient //127.0.0.1/Vault -U leon -c 'ls'
+smbclient -L //127.0.0.1 -U operator
+smbclient //127.0.0.1/Vault -U operator -c 'ls'
 sudo ufw status | grep 445
 ```
 

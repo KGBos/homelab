@@ -65,7 +65,7 @@ These are known and deliberate; do not treat them as passed.
 ## 2026-10-17 — Immich Kopia paired recovery point: isolated database + representative media drill (passed)
 
 - **Recovery point:** pair `20261017T040850Z`, created by the first real systemd run of `homelab-kopia-backup.service` (Core, commit `2a0724a`).
-- **Media snapshot:** `7e7f2a42260cd00877aaa8c9cd2ca6bd` — source `leon@core:/srv/vault/private/photos`, 16,562,073,048 B, tags `backup=immich-kopia,pair=20261017T040850Z`.
+- **Media snapshot:** `7e7f2a42260cd00877aaa8c9cd2ca6bd` — source `operator@core:/srv/vault/private/photos`, 16,562,073,048 B, tags `backup=immich-kopia,pair=20261017T040850Z`.
 - **Dump snapshot:** `658015f75f4fe7bc669c9511d92c3bdd` — PostgreSQL custom-format dump, 93,270,090 B, sha256 `5198c34d9018deeeae8e3bcd56e49065f011c4947ff4ece9d664ae799d02b543` (matches the restored `PAIRING.txt`).
 - **Disposable destination:** `/var/tmp/immich-restore-db-20261017T044614Z` (dump) and `/var/tmp/immich-restore-drill-20261017T042017Z` (media); root-only, removed after validation.
 - **Database:** restored the dump with `pg_restore --no-owner --no-privileges` into a throwaway `ghcr.io/immich-app/postgres@sha256:bcf63357…` container (fresh `immich_restore`), with no production network or appdata mounts. `pg_restore` rc=0. Counts matched production exactly: `asset` 11,490, `album` 26, `person` 309, `asset_exif` 11,490, `kysely_migrations` 96.
@@ -104,7 +104,7 @@ These are known and deliberate; do not treat them as passed.
   only). Container reached `healthy`; `/alive` → `200`, `/api/config` →
   `200`. Production vaultwarden stayed healthy and untouched throughout.
   Teardown removed the container, network, and the scratch copy of the
-  password database. Interactive login with Leon's master password was not
+  password database. Interactive login with the operator’s master password was not
   part of the drill (agent must not handle vault credentials); the API-level
   evidence above stands in per the Arcane 2026-07-29 precedent.
 - **Covers:** Level 5 evidence "representative SQLite restores pass in
@@ -135,29 +135,29 @@ These are known and deliberate; do not treat them as passed.
 - **Method:** curl to the shared ntfy topic with title `homelab ntfy smoke test`
   (topic not logged). Homebox and UpSnap loopback monitors linked via
   `seed-notifications.sh` (18 monitors total).
-- **Result:** HTTP publish succeeded. Phone receipt is for Leon to confirm.
-- **Run by:** agent (publish); Leon (subscribe confirm).
+- **Result:** HTTP publish succeeded. Phone receipt is for the operator to confirm.
+- **Run by:** agent (publish); the operator (subscribe confirm).
 
 ## 2026-08-11 — Decrypt stamp `20260811-115704` with durable identities (passed)
 
 - **Artifact:** `20260811-115704/secrets.tar.age` (local stamp; also on remote-m1)
-- **Method:** Leon copied a staged readable archive to Obelisk; decrypted with
+- **Method:** the operator copied a staged readable archive to Obelisk; decrypted with
   private identity A (Apple Passwords), then separately with B (offline), via
   `age -d`; listed `tar -tf` (paths under `secrets/`); removed plaintext and
   identity files with `rm -P`.
 - **Result:** Both succeeded. Dual-recipient header confirmed (`2` X25519
   stanzas) before the A run.
-- **Run by:** Leon.
+- **Run by:** the operator.
 
 ## 2026-08-10 — Decrypt stamp `20260810-102549` with durable identities (passed)
 
 - **Artifact:** `20260810-102549/secrets.tar.age` (first dual-recipient production
   stamp)
-- **Method:** Leon decrypted with private identity A (Apple Passwords) and
+- **Method:** the operator decrypted with private identity A (Apple Passwords) and
   separately with B (offline), assisted by an agent. Outcome was not written
-  down at the time; recorded here from Leon's confirmation the same day.
+  down at the time; recorded here from the operator’s confirmation the same day.
 - **Result:** Both succeeded. STATUS gate #7 closed.
-- **Run by:** Leon.
+- **Run by:** the operator.
 
 ## 2026-08-10 — Full backup and verification after the script fixes (passed)
 
@@ -201,11 +201,11 @@ These are known and deliberate; do not treat them as passed.
 ## 2026-08-10 — Age recovery custody (passed)
 
 - **Artifact:** dual-recipient test archive
-- **Method:** Leon decrypted with private identity A (Apple Passwords) and
+- **Method:** the operator decrypted with private identity A (Apple Passwords) and
   separately with B (offline).
 - **Result:** Both succeeded. Transitional private identities were then removed
   from Core and `remote-m1`; Core retains public recipients only.
-- **Run by:** Leon. See [Decision 0004](https://github.com/KGBos/homelab-infra/blob/master/docs/architecture/decisions/0004-age-secret-recovery.md).
+- **Run by:** the operator. See [Decision 0004](https://github.com/KGBos/homelab-infra/blob/master/docs/architecture/decisions/0004-age-secret-recovery.md).
 
 ## 2026-08-10 — Secrets archive coverage (failed, then remediated)
 
@@ -214,7 +214,7 @@ These are known and deliberate; do not treat them as passed.
   copy — `remote-m1:20260810-031606` — carried a **single** X25519 recipient
   stanza because it predated the dual-recipient cutover that same morning.
 - **Impact:** For part of 2026-08-10 there was no verified path from an off-host
-  backup to Core's secrets using the keys Leon actually holds.
+  backup to Core's secrets using the keys the operator actually holds.
 - **Remediation:** a full backup was run the same day, producing
   `20260810-102549` with a genuine dual-recipient archive. See the first entry.
 - **Lesson:** removing archives encrypted to a superseded key is correct, but it

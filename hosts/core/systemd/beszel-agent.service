@@ -7,7 +7,7 @@ After=network-online.target
 Environment=PORT=45876
 Environment=KEY_FILE=/etc/beszel-agent/key
 Environment=TOKEN_FILE=/etc/beszel-agent/token
-Environment=HUB_URL=https://beszel.tailebc581.ts.net
+EnvironmentFile=/srv/homelab/site/beszel-agent.env
 Environment=DOCKER_HOST=tcp://127.0.0.1:2376
 Environment=EXTRA_FILESYSTEMS=/srv/data
 ExecStart=/opt/beszel-agent/beszel-agent

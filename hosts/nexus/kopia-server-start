@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly ENV_FILE="/Users/leon/Library/Application Support/kopia/server.env"
-readonly CACHE_DIRECTORY="/Users/leon/Library/Caches/kopia-server"
+readonly ENV_FILE="${HOME}/Library/Application Support/kopia/server.env"
+readonly CACHE_DIRECTORY="${HOME}/Library/Caches/kopia-server"
 readonly TAILSCALE_BIN="/opt/homebrew/bin/tailscale"
-readonly CERT_FILE="/Users/leon/Library/Application Support/kopia/kopia.crt"
-readonly KEY_FILE="/Users/leon/Library/Application Support/kopia/kopia.key"
+readonly CERT_FILE="${HOME}/Library/Application Support/kopia/kopia.crt"
+readonly KEY_FILE="${HOME}/Library/Application Support/kopia/kopia.key"
 
 [[ -r "${ENV_FILE}" ]] || {
   echo "missing readable Kopia server environment: ${ENV_FILE}" >&2
@@ -56,11 +56,11 @@ done
 # (KOPIA_PASSWORD, KOPIA_SERVER_PASSWORD). Kopia binds those env vars to the
 # matching flags, so passing the flags would put secrets on argv.
 exec /opt/homebrew/bin/kopia \
-  --config-file="/Users/leon/Library/Application Support/kopia/repository.config" \
+  --config-file="${HOME}/Library/Application Support/kopia/repository.config" \
   server start \
   --address="https://${TAILSCALE_IPV4}:51516" \
   --tls-cert-file="${CERT_FILE}" \
   --tls-key-file="${KEY_FILE}" \
-  --server-username=leon \
+  --server-username="${KOPIA_SERVER_USERNAME:-$(id -un)}" \
   --cache-directory="${CACHE_DIRECTORY}" \
-  --log-dir="/Users/leon/Library/Logs/kopia"
+  --log-dir="${HOME}/Library/Logs/kopia"

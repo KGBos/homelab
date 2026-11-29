@@ -50,7 +50,7 @@ for unit in kopia-core-snapshot; do
   done
 done
 
-# Both jobs share the dedicated root client identity (leon@core), and the
+# Both jobs share the dedicated root client identity (operator@core), and the
 # repository connection itself stays outside the repository.
 for job in kopia-core-snapshot; do
   grep -Fqx 'CFG=/root/.config/kopia/repository.config' "$ROOT/backups/$job.sh" || \

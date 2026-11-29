@@ -1,7 +1,7 @@
 ---
 title: Homelab
 description: Widget dashboard for Core apps. Daily launchpad is Lab.
-startUrl: https://homepage.tailebc581.ts.net
+startUrl: "https://homepage.{{HOMEPAGE_VAR_TAILNET_DNS}}"
 headerStyle: clean
 statusStyle: dot
 target: _self

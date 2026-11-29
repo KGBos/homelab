@@ -293,8 +293,13 @@ dns_suffix="$(jq -r '
   (.Self.DNSName // "")
   | sub("\\.$"; "")
   | split(".")
-  | if length >= 3 then (.[-3:] | join(".")) else "tailebc581.ts.net" end
+  | if length >= 3 then (.[-3:] | join(".")) else empty end
 ' <<<"$status_json")"
+
+if [[ -z "$dns_suffix" ]]; then
+  echo "Could not determine the tailnet DNS suffix from Tailscale status." >&2
+  exit 1
+fi
 
 probe_http() {
   local url="$1"

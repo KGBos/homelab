@@ -10,7 +10,7 @@ verified: 2026-11-20
 
 # Photos contract
 
-- Private URL: `https://photos.tailebc581.ts.net`
+- Private URL: `https://photos.tailnet.example`
 - Tailscale service: `svc:photos`
 - Loopback listener: `127.0.0.1:2284`
 - Serve backend: `http://127.0.0.1:3129` via `infra/apps/service-gateway`
@@ -18,7 +18,7 @@ verified: 2026-11-20
 - Deployment: `/srv/homelab/infra/apps/photos` (`scripts/deploy photos`)
 - Managed media: `/srv/vault/photos/media`
 - PostgreSQL: `/srv/homelab/appdata/photos/postgres`
-- Remote Machine Learning: `https://mainframe.tailebc581.ts.net:8450` (RTX 2080 Ti on Mainframe, Docker-in-WSL2, Tailscale Serve)
+- Remote Machine Learning: `https://mainframe.tailnet.example:8450` (RTX 2080 Ti on Mainframe, Docker-in-WSL2, Tailscale Serve)
 - Secrets: `/srv/homelab/secrets/photos/photos.env`
 - Source version: `3.1.0`
 - Memory limits (added 2026-11-21 after Core zram thrash #753): `photos-server` (`mem_limit: 3g`, `mem_reservation: 1536m`, `memswap_limit: 3g`) and `photos-postgres` (`mem_limit: 1536m`, `mem_reservation: 512m`, `memswap_limit: 1536m`).
@@ -47,7 +47,7 @@ Stateful app (`config/stateful-apps.txt`). `backups/homelab-backup.sh` produces 
 ## Machine learning
 
 Face detection, CLIP embeddings, and OCR are offloaded to Mainframe's dedicated
-GPU worker at `https://mainframe.tailebc581.ts.net:8450` running
+GPU worker at `https://mainframe.tailnet.example:8450` running
 `ghcr.io/immich-app/immich-machine-learning:v3.1.0-cuda` on its NVIDIA RTX 2080 Ti
 (11 GiB VRAM). Live verified on 2026-10-26 with the `WSL Keepalive Ubuntu-24.04`
 guard.
@@ -115,7 +115,7 @@ Operational rules:
 
 ## Service boundary
 
-`photos` serves on `svc:photos` (`https://photos.tailebc581.ts.net`) as the
+`photos` serves on `svc:photos` (`https://photos.tailnet.example`) as the
 family and archive Immich instance. Do not repoint or drain `svc:immich` for
 this instance (`immich` remains the separate private instance).
 
