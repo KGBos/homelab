@@ -2,14 +2,17 @@
 # Fast-forward Core to one approved commit, then reconcile the apps it changed.
 #
 # The Deploy workflow runs this over SSH after the production approval:
-#   sudo -n -u <checkout owner> /srv/homelab/infra/scripts/update <sha> [<from>]
-# <from> is the last commit the workflow deployed successfully. When Core is
-# already at <sha> (a failed reconcile after the fast-forward, or the timer got
-# there first), reconcile still runs over <from>..<sha>, so pressing the button
-# again retries instead of reporting "nothing to deploy".
+#   sudo -n -u <checkout owner> /srv/homelab/infra/scripts/update <sha>
 # It runs as the checkout owner, the same account homelab-git-pull uses, so git
 # never writes root-owned files into the checkout and reconcile/deploy keep
 # their usual sudo -n calls.
+#
+# Only this script may move Core's checkout, so homelab-git-pull.timer must be
+# off. Before the fast-forward it records "<from> <to>" in the same pending
+# file homelab-git-pull uses, and clears it only after reconcile succeeds. A
+# failed reconcile therefore leaves HEAD at <sha> with the range on disk, and
+# the next run reconciles it again instead of reporting "nothing to deploy". A
+# range the timer left pending at cutover is picked up the same way.
 #
 # It deploys exactly <sha>: never a newer master, never a divergent history.
 # Exit codes: 0 deployed or already there; 1 refused or failed; 2 usage;
@@ -23,20 +26,22 @@ source "$ROOT/scripts/lib/core-apps.sh"
 # shellcheck source=lib/lock.sh
 source "$ROOT/scripts/lib/lock.sh"
 
+RUNTIME_ROOT="$(hl_runtime_root)"
+PENDING="$RUNTIME_ROOT/git-pull-reconcile-pending"
+SYSTEMCTL="${HL_SYSTEMCTL:-systemctl}"
+
 usage() {
   cat <<'EOF'
 Fast-forward Core to one commit on origin/master and reconcile what it changed.
-Usage: scripts/update <sha> [<from sha>]   (full 40-character commits)
+Usage: scripts/update <sha>   (full 40-character commit)
 EOF
 }
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
-sha_re='^[0-9a-f]{40}$'
-[[ ($# -eq 1 || $# -eq 2) && "$1" =~ $sha_re && "${2:-$1}" =~ $sha_re ]] || { usage >&2; exit 2; }
+[[ $# -eq 1 && "$1" =~ ^[0-9a-f]{40}$ ]] || { usage >&2; exit 2; }
 target="$1"
-last_deployed="${2:-}"
 
 owner="$(stat -c %U "$ROOT" 2>/dev/null || stat -f %Su "$ROOT")"
 if [[ "$(id -un)" != "$owner" ]]; then
@@ -44,10 +49,16 @@ if [[ "$(id -un)" != "$owner" ]]; then
   exit 2
 fi
 
-# The same lock path as homelab-git-pull's auto-deploy drop-in, so a button
-# deploy and a timer tick never mutate Core at the same time. lock.sh would
-# otherwise fall back to /tmp, which the timer (PrivateTmp) never sees.
-export HL_MUTATOR_LOCK="${HL_MUTATOR_LOCK:-$(hl_runtime_root)/hl-mutator.lock}"
+# The timer would fast-forward the checkout behind this script's back, and a
+# HEAD that moved without a recorded range cannot be reconciled correctly.
+if command -v "$SYSTEMCTL" >/dev/null 2>&1 && "$SYSTEMCTL" is-active --quiet homelab-git-pull.timer; then
+  echo "Refusing: homelab-git-pull.timer is active. The button needs it off (README: Deploy button cutover)." >&2
+  exit 1
+fi
+
+# The same lock path as homelab-git-pull's auto-deploy drop-in, so this never
+# runs alongside another mutator. lock.sh would otherwise fall back to /tmp.
+export HL_MUTATOR_LOCK="${HL_MUTATOR_LOCK:-$RUNTIME_ROOT/hl-mutator.lock}"
 lock_rc=0
 hl_acquire_mutator_lock || lock_rc=$?
 if [[ "$lock_rc" -ne 0 ]]; then
@@ -55,27 +66,26 @@ if [[ "$lock_rc" -ne 0 ]]; then
   exit "$lock_rc"
 fi
 
+write_pending() { # <from> <to>; atomic, fails closed
+  local tmp="$PENDING.tmp.$$"
+  if { printf '%s %s\n' "$1" "$2" >"$tmp" && mv -f -- "$tmp" "$PENDING"; } 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "$tmp" 2>/dev/null || true
+  printf '%s %s\n' "$1" "$2" | sudo -n tee "$tmp" >/dev/null 2>&1 && sudo -n mv -f -- "$tmp" "$PENDING"
+}
+clear_pending() {
+  [[ -e "$PENDING" ]] || return 0
+  rm -f -- "$PENDING" 2>/dev/null || sudo -n rm -f -- "$PENDING"
+}
+reconcile_range() { # <from> <to>
+  "$ROOT/scripts/reconcile" --auto --from "$1" --to "$2"
+  clear_pending
+}
+
 git -C "$ROOT" fetch --quiet origin master
 if ! git -C "$ROOT" merge-base --is-ancestor "$target" origin/master 2>/dev/null; then
   echo "Refusing ${target:0:7}: it is not on origin/master." >&2
-  exit 1
-fi
-
-from="$(git -C "$ROOT" rev-parse HEAD)"
-if [[ "$from" == "$target" ]]; then
-  if [[ -z "$last_deployed" || "$last_deployed" == "$target" ]]; then
-    echo "Core is already at ${target:0:7}; nothing to deploy."
-    exit 0
-  fi
-  echo "Core is already at ${target:0:7}; reconciling ${last_deployed:0:7}..${target:0:7} again."
-  exec "$ROOT/scripts/reconcile" --auto --from "$last_deployed" --to "$target"
-fi
-if git -C "$ROOT" merge-base --is-ancestor "$target" "$from"; then
-  echo "Refusing ${target:0:7}: Core is already past it at ${from:0:7}. Is the auto-deploy timer still on?" >&2
-  exit 1
-fi
-if ! git -C "$ROOT" merge-base --is-ancestor "$from" "$target"; then
-  echo "Refusing ${target:0:7}: Core's checkout (${from:0:7}) is not on master's history." >&2
   exit 1
 fi
 if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; then
@@ -83,6 +93,46 @@ if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; the
   exit 1
 fi
 
-echo "Updating Core ${from:0:7} -> ${target:0:7}"
-git -C "$ROOT" merge --ff-only --quiet "$target"
-"$ROOT/scripts/reconcile" --auto --from "$from" --to "$target"
+head="$(git -C "$ROOT" rev-parse HEAD)"
+pending_from="" pending_to=""
+if [[ -e "$PENDING" ]]; then
+  read -r pending_from pending_to _ <"$PENDING" || true
+  if [[ "$pending_to" != "$head" ]] \
+    || ! git -C "$ROOT" merge-base --is-ancestor "$pending_from" "$head" 2>/dev/null; then
+    echo "Refusing: $PENDING records '$pending_from $pending_to', which does not end at HEAD ${head:0:7}. Inspect it before deploying." >&2
+    exit 1
+  fi
+fi
+
+if [[ "$head" == "$target" ]]; then
+  if [[ -z "$pending_from" ]]; then
+    echo "Core is already at ${target:0:7}; nothing to deploy."
+    exit 0
+  fi
+  echo "Core is at ${target:0:7} with ${pending_from:0:7}..${target:0:7} not yet reconciled; reconciling."
+  reconcile_range "$pending_from" "$target"
+  exit 0
+fi
+if git -C "$ROOT" merge-base --is-ancestor "$target" "$head"; then
+  echo "Refusing ${target:0:7}: Core is already past it at ${head:0:7}." >&2
+  exit 1
+fi
+if ! git -C "$ROOT" merge-base --is-ancestor "$head" "$target"; then
+  echo "Refusing ${target:0:7}: Core's checkout (${head:0:7}) is not on master's history." >&2
+  exit 1
+fi
+
+# An unreconciled earlier range is folded into this one.
+from="${pending_from:-$head}"
+if ! write_pending "$from" "$target"; then
+  echo "Refusing ${target:0:7}: cannot record the pending range in $PENDING; HEAD not moved." >&2
+  exit 1
+fi
+echo "Updating Core ${head:0:7} -> ${target:0:7} (reconciling ${from:0:7}..${target:0:7})"
+if ! git -C "$ROOT" merge --ff-only --quiet "$target"; then
+  # HEAD did not move: put the pending file back as it was.
+  if [[ -n "$pending_from" ]]; then write_pending "$pending_from" "$head"; else clear_pending; fi
+  echo "Fast-forward to ${target:0:7} failed; Core left at ${head:0:7}." >&2
+  exit 1
+fi
+reconcile_range "$from" "$target"

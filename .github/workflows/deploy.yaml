@@ -29,7 +29,6 @@ jobs:
       deployments: read
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
-      last: ${{ steps.plan.outputs.last }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +57,6 @@ jobs:
             last=""
           fi
           echo "sha=$SHA" >>"$GITHUB_OUTPUT"
-          echo "last=$last" >>"$GITHUB_OUTPUT"
 
           {
             echo "## Update Core to \`${SHA:0:7}\`"
@@ -133,7 +131,6 @@ jobs:
           CORE_SSH_USER: ${{ secrets.CORE_SSH_USER }}
           CORE_CHECKOUT_USER: ${{ secrets.CORE_CHECKOUT_USER }}
           SHA: ${{ needs.plan.outputs.sha }}
-          LAST: ${{ needs.plan.outputs.last }}
         run: |
           set -euo pipefail
           for v in CORE_HOST CORE_SSH_USER CORE_CHECKOUT_USER; do
@@ -142,7 +139,7 @@ jobs:
           rc=0
           ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
             "$CORE_SSH_USER@$CORE_HOST" \
-            sudo -n -u "$CORE_CHECKOUT_USER" /srv/homelab/infra/scripts/update "$SHA" ${LAST:+"$LAST"} || rc=$?
+            sudo -n -u "$CORE_CHECKOUT_USER" /srv/homelab/infra/scripts/update "$SHA" || rc=$?
           case "$rc" in
             0) echo "- Deployed \`${SHA:0:7}\`" >>"$GITHUB_STEP_SUMMARY" ;;
             75) echo "::error::Another deploy holds Core's mutator lock. Run the workflow again in a few minutes."; exit 75 ;;

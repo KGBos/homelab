@@ -22,10 +22,26 @@ with a compare link. Nothing touches Core until you approve the **apply** job
 over Tailscale: a fast-forward to exactly that commit, then `scripts/reconcile
 --auto` for the range. qbittorrent and stirling-pdf still deploy by hand.
 
-While the auto-deploy drop-in is installed the timer usually gets there first
-and the button finds nothing to do. Remove the drop-in to make the button the
-only path. Break-glass without GitHub:
-`sudo -n -u <checkout owner> scripts/update <sha>` on Core.
+`scripts/update` is then the only thing that moves Core's checkout. It writes
+the range to `/srv/homelab/runtime/git-pull-reconcile-pending` before the
+fast-forward and clears it only after reconcile succeeds, so pressing the button
+again after a failure retries that range. It refuses to run while
+`homelab-git-pull.timer` is active.
+
+Cutover from the timer (once, on Core):
+
+1. Check the timer is idle and its last run succeeded:
+   `systemctl status homelab-git-pull.service`. A range it left pending is
+   picked up by the first button run; any other leftover state is not.
+2. Stop it from moving the checkout:
+   `sudo systemctl disable --now homelab-git-pull.timer`, then remove
+   `/etc/systemd/system/homelab-git-pull.service.d/auto-deploy.conf` and
+   `sudo systemctl daemon-reload`.
+3. Run the button. Core's current HEAD is the baseline: everything up to it was
+   deployed by the timer, and the run reconciles HEAD up to the approved commit.
+
+Break-glass without GitHub: `sudo -n -u <checkout owner> scripts/update <sha>`
+on Core. To go back to the timer, re-enable it; it reads the same pending file.
 
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
 not from deploys. Before a risky merge, run `scripts/backup run` by hand.
