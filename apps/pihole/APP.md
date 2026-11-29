@@ -18,7 +18,7 @@ verified: 2026-08-16
 - State: `/srv/homelab/appdata/pihole`
 - Secrets: `/srv/homelab/secrets/pihole/pihole.env` (`FTLCONF_webserver_api_password`)
 - Deployment: `/srv/homelab/infra/apps/pihole` (`scripts/deploy pihole`)
-- Source image digest: `sha256:5b9c8cf51de7d6d3f2240dbe72baf5f06e1fd39cb4d77a99fab4fa13e23bd1be` (`pihole/pihole`, `# hl-track: latest`)
+- Source image digest: `sha256:5b9c8cf51de7d6d3f2240dbe72baf5f06e1fd39cb4d77a99fab4fa13e23bd1be` (`pihole/pihole:latest`)
 
 ## Purpose
 

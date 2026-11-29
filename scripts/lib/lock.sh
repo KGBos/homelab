@@ -1,6 +1,6 @@
 # Advisory mutex shared by Core-local mutators. Direct lock owners are
 # deploy, rollback, stop, seed-kuma, update (write mode), new (write mode),
-# retire (--apply), serve's mutating actions, and propose-image-updates.
+# retire (--apply), serve's mutating actions.
 # Reconcile and git-pull rely on nested deploy acquiring this lock; git-pull
 # holds it across fetch/reconcile when auto-deploy is enabled. Read-only and
 # dry-run paths do not acquire it.

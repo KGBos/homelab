@@ -16,7 +16,7 @@ verified: 2026-08-11
 - Deployment: `/srv/homelab/infra/apps/lab` (`scripts/deploy lab`)
 - State: none. Static site only; there is no `/srv/homelab/appdata/lab`.
 - Secrets: none.
-- Source image digest: `sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2` (`nginx:alpine`, `# hl-track: alpine`)
+- Source image digest: `sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2` (`nginx:alpine`)
 
 ## Purpose
 

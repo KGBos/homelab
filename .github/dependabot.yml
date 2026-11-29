@@ -6,3 +6,21 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+
+  # App images in apps/*/compose.yaml, written as `name:tag@sha256:...`.
+  # Minor and patch bumps (and digest refreshes of a moving tag such as
+  # `latest`) arrive as one grouped PR; each major bump gets its own PR so it
+  # can be reviewed, and backed up first with `scripts/backup run`, before merge.
+  # Images pinned by digest alone (no tag) are not tracked.
+  - package-ecosystem: "docker-compose"
+    directories:
+      - "/apps/*"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    groups:
+      app-images:
+        update-types:
+          - "minor"
+          - "patch"

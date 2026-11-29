@@ -2,7 +2,7 @@ name: mealie
 
 services:
   mealie:
-    image: ghcr.io/mealie-recipes/mealie@sha256:6066c29eca95a6cac640ecadf734799522f3b646ee4a714e0d13ce795d989ba2 # hl-track: v3.25.1
+    image: ghcr.io/mealie-recipes/mealie:v3.25.1@sha256:6066c29eca95a6cac640ecadf734799522f3b646ee4a714e0d13ce795d989ba2
     container_name: mealie
     restart: unless-stopped
     ports:
