@@ -11,8 +11,8 @@ updates:
   # Minor and patch bumps (and digest refreshes of a moving tag such as
   # `latest`) arrive as one grouped PR; each major bump gets its own PR so it
   # can be reviewed, and backed up first with `scripts/backup run`, before merge.
-  # openspeedtest and scrutiny stay on moving tags: their publishers have no
-  # release tag for the running build.
+  # openspeedtest stays on `latest`: its publisher has no release tag for
+  # the running build.
   - package-ecosystem: "docker-compose"
     directories:
       - "/apps/*"
