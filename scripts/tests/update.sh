@@ -61,7 +61,7 @@ last_reconcile() { tail -1 "$RECONCILE_LOG"; }
 
 # Usage: bad sha and wrong arity exit 2.
 rc=0; run abc || rc=$?; [[ "$rc" -eq 2 ]] || fail "short sha: exit $rc"
-rc=0; run "${c[2]}" "${c[1]}" || rc=$?; [[ "$rc" -eq 2 ]] || fail "two args: exit $rc"
+rc=0; run "${c[2]}" "${c[1]}" extra || rc=$?; [[ "$rc" -eq 2 ]] || fail "three args: exit $rc"
 
 # The pull timer still active: refuse before touching anything.
 touch "$TIMER_ACTIVE"
@@ -94,9 +94,19 @@ run "${c[2]}" || fail "retry: $(cat "$fixture/out")"
 [[ "$(last_reconcile)" == "--auto --from ${c[1]} --to ${c[2]}" ]] || fail "retry args: $(last_reconcile)"
 [[ ! -e "$pending" ]] || fail "pending not cleared after success"
 
-# Already at c2 with nothing pending: no reconcile.
+# Already at c2 with nothing pending: require a known baseline.
+rc=0; run "${c[2]}" || rc=$?
+[[ "$rc" -eq 1 ]] || fail "unknown baseline reported success"
+grep -q "deployment baseline" "$fixture/out" || fail "unknown baseline diagnostic missing"
+
+# Setup may have put the checkout at the target before any apps deployed.
+: >"$RECONCILE_LOG"
+run "${c[2]}" "${c[1]}" || fail "bootstrap deploy: $(cat "$fixture/out")"
+[[ "$(cat "$RECONCILE_LOG")" == "--auto --from ${c[1]} --to ${c[2]}" ]] || fail "bootstrap skipped reconcile"
+
+# A baseline matching the target is a confirmed no-op.
 lines="$(wc -l <"$RECONCILE_LOG")"
-run "${c[2]}" || fail "no-op: $(cat "$fixture/out")"
+run "${c[2]}" "${c[2]}" || fail "no-op: $(cat "$fixture/out")"
 grep -q "nothing to deploy" "$fixture/out" || fail "no-op message missing"
 [[ "$(wc -l <"$RECONCILE_LOG")" -eq "$lines" ]] || fail "no-op ran reconcile"
 
@@ -113,17 +123,23 @@ rc=0; run "${c[3]}" || rc=$?
 [[ "$rc" -eq 1 ]] && grep -q "already past" "$fixture/out" || fail "older commit accepted: $(cat "$fixture/out")"
 head_is "${c[4]}" || fail "older commit moved HEAD"
 
-# A pending range that does not end at HEAD is refused, not guessed at.
+# Recover if the interruption happened after writing the marker but before
+# the fast-forward. Only a target covering that range can resume it.
 g -C "$core" reset -q --hard "${c[2]}"
 printf '%s %s\n' "${c[1]}" "${c[3]}" >"$pending"
-rc=0; run "${c[4]}" || rc=$?
-[[ "$rc" -eq 1 ]] && grep -q "does not end at HEAD" "$fixture/out" || fail "mismatched pending accepted: $(cat "$fixture/out")"
+rc=0; run "${c[2]}" || rc=$?
+[[ "$rc" -eq 1 ]] || fail "target earlier than pending target accepted"
+grep -q "cannot recover the pending reconcile range" "$fixture/out" || fail "pending-range diagnostic missing"
 head_is "${c[2]}" || fail "mismatched pending moved HEAD"
-rm -f "$pending"
+run "${c[3]}" || fail "retry after interruption: $(cat "$fixture/out")"
+head_is "${c[3]}" || fail "interrupted retry did not move HEAD"
+[[ "$(last_reconcile)" == "--auto --from ${c[1]} --to ${c[3]}" ]] || fail "interrupted retry range: $(last_reconcile)"
+[[ ! -e "$pending" ]] || fail "interrupted retry did not clear pending range"
 
 # A pending range the timer left at cutover is picked up (c1..c2 -> c1..c3).
+g -C "$core" reset -q --hard "${c[2]}"
 printf '%s %s\n' "${c[1]}" "${c[2]}" >"$pending"
-run "${c[3]}" || fail "timer pending: $(cat "$fixture/out")"
+run "${c[3]}" "${c[2]}" || fail "timer pending: $(cat "$fixture/out")"
 [[ "$(last_reconcile)" == "--auto --from ${c[1]} --to ${c[3]}" ]] || fail "timer pending range: $(last_reconcile)"
 
 # A dirty checkout is refused and left as it was.

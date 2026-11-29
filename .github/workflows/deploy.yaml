@@ -1,14 +1,18 @@
 name: Deploy
 
 # Update button: Actions -> Deploy -> Run workflow (on master).
-# 1. plan:  no secrets, no Core access. Writes what would change since the last
-#           successful deploy to the run summary.
+# 1. plan:  no secrets, no Core access. Writes changes since the deployment
+#           baseline to the run summary.
 # 2. apply: waits for approval on the `production` environment, joins the
 #           tailnet as an ephemeral tag:ci node, and runs scripts/update on Core
 #           for exactly the commit the plan showed.
 
 on:
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full SHA of the last known deployed commit (required when no successful button deploy is recorded)
+        type: string
 
 permissions:
   contents: read
@@ -29,6 +33,7 @@ jobs:
       deployments: read
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
+      last: ${{ steps.plan.outputs.last }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,32 +45,35 @@ jobs:
           REPO: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
           SHA: ${{ github.sha }}
+          BASELINE: ${{ inputs.baseline }}
         run: |
           set -euo pipefail
           # Last commit the apply job deployed successfully. GitHub records a
           # deployment for every apply run; older successes turn "inactive".
           last=""
-          for id in $(gh api "repos/$REPO/deployments?environment=production&per_page=30" --jq '.[].id'); do
+          ids="$(gh api "repos/$REPO/deployments?environment=production&per_page=30" --jq '.[].id')"
+          for id in $ids; do
             state="$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].state // ""')"
             if [ "$state" = success ]; then
               last="$(gh api "repos/$REPO/deployments/$id" --jq .sha)"
               break
             fi
           done
-          if [ -n "$last" ] && ! git merge-base --is-ancestor "$last" "$SHA"; then
-            echo "::warning::Last deploy ${last:0:7} is not an ancestor of ${SHA:0:7}; showing no range."
-            last=""
+          last="${last:-$BASELINE}"
+          if [[ ! "$last" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$last" "$SHA"; then
+            echo "::error::A deployment baseline must be a full commit SHA on the target's history. See the Deploy button setup in README.md."
+            exit 1
           fi
           echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+          echo "last=$last" >>"$GITHUB_OUTPUT"
 
           {
             echo "## Update Core to \`${SHA:0:7}\`"
             echo ""
-            if [ -z "$last" ]; then
-              echo "No earlier button deploy is recorded, so there is no range to show."
-              echo "Core fast-forwards from whatever it runs now to \`${SHA:0:7}\`."
-            elif [ "$last" = "$SHA" ]; then
-              echo "\`${SHA:0:7}\` is already deployed. Approving re-runs nothing unless Core missed it."
+            echo "Core will also reconcile any pending range left by the timer or a previous deploy."
+            echo ""
+            if [ "$last" = "$SHA" ]; then
+              echo "\`${SHA:0:7}\` matches the deployment baseline."
             else
               echo "**Full diff:** $SERVER/$REPO/compare/$last...$SHA"
               echo ""
@@ -131,6 +139,7 @@ jobs:
           CORE_SSH_USER: ${{ secrets.CORE_SSH_USER }}
           CORE_CHECKOUT_USER: ${{ secrets.CORE_CHECKOUT_USER }}
           SHA: ${{ needs.plan.outputs.sha }}
+          LAST: ${{ needs.plan.outputs.last }}
         run: |
           set -euo pipefail
           for v in CORE_HOST CORE_SSH_USER CORE_CHECKOUT_USER; do
@@ -139,7 +148,7 @@ jobs:
           rc=0
           ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
             "$CORE_SSH_USER@$CORE_HOST" \
-            sudo -n -u "$CORE_CHECKOUT_USER" /srv/homelab/infra/scripts/update "$SHA" || rc=$?
+            sudo -n -u "$CORE_CHECKOUT_USER" /srv/homelab/infra/scripts/update "$SHA" "${LAST:?Missing deployment baseline}" || rc=$?
           case "$rc" in
             0) echo "- Deployed \`${SHA:0:7}\`" >>"$GITHUB_STEP_SUMMARY" ;;
             75) echo "::error::Another deploy holds Core's mutator lock. Run the workflow again in a few minutes."; exit 75 ;;

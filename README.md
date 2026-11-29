@@ -16,11 +16,11 @@ straight from it.
 ### Deploy button
 
 Actions → Deploy → Run workflow (on `master`). The **plan** job lists the
-commits, apps and image versions that changed since the last button deploy,
-with a compare link. Nothing touches Core until you approve the **apply** job
-(the `production` environment). It then runs `scripts/update <sha>` on Core
-over Tailscale: a fast-forward to exactly that commit, then `scripts/reconcile
---auto` for the range. qbittorrent and stirling-pdf still deploy by hand.
+commits, apps and image changes since the deployment baseline. The **apply**
+job waits for approval in the `production` environment, then connects to
+Core over Tailscale, fast-forwards to exactly the approved commit, and
+reconciles the auto-deploy apps. qbittorrent and stirling-pdf still deploy by
+hand.
 
 `scripts/update` is then the only thing that moves Core's checkout. It writes
 the range to `/srv/homelab/runtime/git-pull-reconcile-pending` before the
@@ -30,18 +30,20 @@ again after a failure retries that range. It refuses to run while
 
 Cutover from the timer (once, on Core):
 
-1. Check the timer is idle and its last run succeeded:
-   `systemctl status homelab-git-pull.service`. A range it left pending is
-   picked up by the first button run; any other leftover state is not.
-2. Stop it from moving the checkout:
-   `sudo systemctl disable --now homelab-git-pull.timer`, then remove
-   `/etc/systemd/system/homelab-git-pull.service.d/auto-deploy.conf` and
-   `sudo systemctl daemon-reload`.
-3. Run the button. Core's current HEAD is the baseline: everything up to it was
-   deployed by the timer, and the run reconciles HEAD up to the approved commit.
+1. Run `sudo systemctl disable --now homelab-git-pull.timer`. Wait for any
+   running `homelab-git-pull.service` tick to finish before moving the checkout.
+2. Verify the last successfully deployed commit and record its full SHA.
+   Core's checkout may be ahead of that commit. If Core needs `scripts/update`,
+   fast-forward the checkout once as its owner to the reviewed commit that
+   adds it. Keep the verified deployed SHA as the baseline.
+3. Enter that SHA in **baseline** when running the button until the first
+   button deploy succeeds. Subsequent runs use the last successful button
+   deployment. Core also picks up ranges left pending by the timer or a
+   previous button run, which may extend the planned range.
 
-Break-glass without GitHub: `sudo -n -u <checkout owner> scripts/update <sha>`
-on Core. To go back to the timer, re-enable it; it reads the same pending file.
+To deploy without GitHub, run `sudo -n -u <checkout owner> scripts/update
+<sha> <last known deployed sha>` on Core. Finish any pending button
+deployment before re-enabling the timer.
 
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
 not from deploys. Before a risky merge, run `scripts/backup run` by hand.

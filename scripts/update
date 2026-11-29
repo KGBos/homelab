@@ -2,7 +2,8 @@
 # Fast-forward Core to one approved commit, then reconcile the apps it changed.
 #
 # The Deploy workflow runs this over SSH after the production approval:
-#   sudo -n -u <checkout owner> /srv/homelab/infra/scripts/update <sha>
+#   sudo -n -u <checkout owner> /srv/homelab/infra/scripts/update <sha> [<baseline>]
+# The baseline is the last known deployed commit, even if HEAD has moved.
 # It runs as the checkout owner, the same account homelab-git-pull uses, so git
 # never writes root-owned files into the checkout and reconcile/deploy keep
 # their usual sudo -n calls.
@@ -33,15 +34,17 @@ SYSTEMCTL="${HL_SYSTEMCTL:-systemctl}"
 usage() {
   cat <<'EOF'
 Fast-forward Core to one commit on origin/master and reconcile what it changed.
-Usage: scripts/update <sha>   (full 40-character commit)
+Usage: scripts/update <sha> [<deployment baseline>]   (full 40-character commits)
 EOF
 }
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
-[[ $# -eq 1 && "$1" =~ ^[0-9a-f]{40}$ ]] || { usage >&2; exit 2; }
+sha_re='^[0-9a-f]{40}$'
+[[ ($# -eq 1 || $# -eq 2) && "$1" =~ $sha_re && ${2-$1} =~ $sha_re ]] || { usage >&2; exit 2; }
 target="$1"
+baseline="${2:-}"
 
 owner="$(stat -c %U "$ROOT" 2>/dev/null || stat -f %Su "$ROOT")"
 if [[ "$(id -un)" != "$owner" ]]; then
@@ -78,11 +81,6 @@ clear_pending() {
   [[ -e "$PENDING" ]] || return 0
   rm -f -- "$PENDING" 2>/dev/null || sudo -n rm -f -- "$PENDING"
 }
-reconcile_range() { # <from> <to>
-  "$ROOT/scripts/reconcile" --auto --from "$1" --to "$2"
-  clear_pending
-}
-
 git -C "$ROOT" fetch --quiet origin master
 if ! git -C "$ROOT" merge-base --is-ancestor "$target" origin/master 2>/dev/null; then
   echo "Refusing ${target:0:7}: it is not on origin/master." >&2
@@ -94,26 +92,7 @@ if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; the
 fi
 
 head="$(git -C "$ROOT" rev-parse HEAD)"
-pending_from="" pending_to=""
-if [[ -e "$PENDING" ]]; then
-  read -r pending_from pending_to _ <"$PENDING" || true
-  if [[ "$pending_to" != "$head" ]] \
-    || ! git -C "$ROOT" merge-base --is-ancestor "$pending_from" "$head" 2>/dev/null; then
-    echo "Refusing: $PENDING records '$pending_from $pending_to', which does not end at HEAD ${head:0:7}. Inspect it before deploying." >&2
-    exit 1
-  fi
-fi
-
-if [[ "$head" == "$target" ]]; then
-  if [[ -z "$pending_from" ]]; then
-    echo "Core is already at ${target:0:7}; nothing to deploy."
-    exit 0
-  fi
-  echo "Core is at ${target:0:7} with ${pending_from:0:7}..${target:0:7} not yet reconciled; reconciling."
-  reconcile_range "$pending_from" "$target"
-  exit 0
-fi
-if git -C "$ROOT" merge-base --is-ancestor "$target" "$head"; then
+if [[ "$head" != "$target" ]] && git -C "$ROOT" merge-base --is-ancestor "$target" "$head"; then
   echo "Refusing ${target:0:7}: Core is already past it at ${head:0:7}." >&2
   exit 1
 fi
@@ -122,17 +101,46 @@ if ! git -C "$ROOT" merge-base --is-ancestor "$head" "$target"; then
   exit 1
 fi
 
-# An unreconciled earlier range is folded into this one.
-from="${pending_from:-$head}"
+from="${baseline:-$head}"
+if ! git -C "$ROOT" merge-base --is-ancestor "$from" "$head" 2>/dev/null; then
+  echo "Refusing ${target:0:7}: the deployment baseline must be at or before Core's HEAD." >&2
+  exit 1
+fi
+
+if [[ -e "$PENDING" ]]; then
+  # HEAD can still be behind the pending target if the previous run stopped
+  # between recording the range and fast-forwarding.
+  if ! read -r pending_from pending_to extra <"$PENDING" ||
+    [[ ! "$pending_from" =~ $sha_re || ! "$pending_to" =~ $sha_re || -n "$extra" || "$pending_from" == "$pending_to" ]] ||
+    ! git -C "$ROOT" merge-base --is-ancestor "$pending_from" "$head" ||
+    ! git -C "$ROOT" merge-base --is-ancestor "$head" "$pending_to" ||
+    ! git -C "$ROOT" merge-base --is-ancestor "$pending_to" "$target"; then
+    echo "Refusing ${target:0:7}: cannot recover the pending reconcile range in $PENDING." >&2
+    exit 1
+  fi
+  if git -C "$ROOT" merge-base --is-ancestor "$pending_from" "$from"; then
+    from="$pending_from"
+  elif ! git -C "$ROOT" merge-base --is-ancestor "$from" "$pending_from"; then
+    echo "Refusing ${target:0:7}: the deployment baseline and pending range diverge." >&2
+    exit 1
+  fi
+elif [[ "$head" == "$target" && -z "$baseline" ]]; then
+  echo "Refusing ${target:0:7}: checkout already at target; supply the last known deployment baseline." >&2
+  exit 1
+fi
+if [[ "$from" == "$target" ]]; then
+  echo "Core is already at ${target:0:7}; nothing to deploy."
+  exit 0
+fi
+
 if ! write_pending "$from" "$target"; then
   echo "Refusing ${target:0:7}: cannot record the pending range in $PENDING; HEAD not moved." >&2
   exit 1
 fi
-echo "Updating Core ${head:0:7} -> ${target:0:7} (reconciling ${from:0:7}..${target:0:7})"
-if ! git -C "$ROOT" merge --ff-only --quiet "$target"; then
-  # HEAD did not move: put the pending file back as it was.
-  if [[ -n "$pending_from" ]]; then write_pending "$pending_from" "$head"; else clear_pending; fi
-  echo "Fast-forward to ${target:0:7} failed; Core left at ${head:0:7}." >&2
-  exit 1
+if [[ "$head" != "$target" ]]; then
+  echo "Updating Core ${head:0:7} -> ${target:0:7}"
+  git -C "$ROOT" merge --ff-only --quiet "$target"
 fi
-reconcile_range "$from" "$target"
+echo "Reconciling ${from:0:7}..${target:0:7}"
+"$ROOT/scripts/reconcile" --auto --from "$from" --to "$target"
+clear_pending
