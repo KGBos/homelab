@@ -2,7 +2,7 @@ name: openspeedtest
 
 services:
   openspeedtest:
-    image: docker.io/openspeedtest/latest:latest@sha256:1745e913f596fe98882b286a67751efdae74774e9caa742a4934bb056e8748d2
+    image: docker.io/openspeedtest/latest:latest@sha256:ba63bc8396e5ea334b58b96d925cd173957649935abb88efc9d8ada112cc45f8
     container_name: openspeedtest
     restart: unless-stopped
     ports:
