@@ -3,7 +3,7 @@
 Status: **Proposal only** (Issue [#108](https://github.com/KGBos/homelab-infra/issues/108)).  
 Owner: Security & Policy Engineer  
 Scope: Tailnet ACL policy, Named Services (`svc:<name>`), and client access control.  
-Guardrail: **Do NOT apply to live tailnet without explicit sign-off from Leon.**
+Guardrail: **Do NOT apply to live tailnet without explicit sign-off from the operator.**
 
 ---
 
@@ -68,7 +68,7 @@ Below is the proposed policy in Tailscale HuJSON format.
   // Declarative groups for human operators
   "groups": {
     "group:operators": [
-      "leon@kgbos.com" // Primary homelab administrator
+      "operator@example.invalid" // Primary homelab administrator
     ]
   },
 
@@ -137,7 +137,7 @@ Below is the proposed policy in Tailscale HuJSON format.
       ]
     },
 
-    // Dedicated Samba access to Core (operator leon only)
+    // Dedicated Samba access to Core (operator operator only)
     {
       "action": "accept",
       "src": ["tag:admin", "group:operators"],
@@ -151,14 +151,14 @@ Below is the proposed policy in Tailscale HuJSON format.
       "action": "accept",
       "src": ["group:operators", "tag:admin"],
       "dst": ["tag:app", "tag:gpu", "tag:ops"],
-      "users": ["leon", "root"]
+      "users": ["operator", "root"]
     }
   ],
 
   // Automated policy assertion tests to ensure no regressions
   "tests": [
     {
-      "src": "leon@kgbos.com",
+      "src": "operator@example.invalid",
       "accept": [
         "tag:homelab-service:443",
         "tag:app:22",
@@ -220,8 +220,8 @@ Below is the proposed policy in Tailscale HuJSON format.
    The `tests` section ensures that Tailscale's policy compiler rejects any future modification that accidentally exposes management ports or denies legitimate client service access.
 5. **Telemetry & Service Monitoring Preservation**:
    - Workload nodes (`tag:app` and `tag:gpu`) are explicitly granted access to `tag:homelab-service:443`.
-   - This ensures Uptime Kuma (running on Core) can probe all 20 public HTTPS monitors on their respective MagicDNS service endpoints (`https://<service>.tailebc581.ts.net`).
-   - Beszel agents running on Core, Colossus, and Mainframe can stream system metrics outbound to Beszel Hub via WebSocket ingress (`https://beszel.tailebc581.ts.net:443`). Legacy inbound collection on port 45876 is completely retired in favor of modern outbound WSS ingress.
+   - This ensures Uptime Kuma (running on Core) can probe all 20 public HTTPS monitors on their respective MagicDNS service endpoints (`https://<service>.tailnet.example`).
+   - Beszel agents running on Core, Colossus, and Mainframe can stream system metrics outbound to Beszel Hub via WebSocket ingress (`https://beszel.tailnet.example:443`). Legacy inbound collection on port 45876 is completely retired in favor of modern outbound WSS ingress.
 
 ---
 
@@ -242,10 +242,10 @@ Below is the proposed policy in Tailscale HuJSON format.
      -d @proposed-acl.json https://api.tailscale.com/api/v2/tailnet/-/acl/validate'
    ```
 3. **Verify Client Tagging**:
-   Ensure all active client devices (Leon's MacBook, iPhone, etc.) are assigned `tag:client` or owned by `leon@kgbos.com` before applying.
+   Ensure all active client devices (the operator’s MacBook, iPhone, etc.) are assigned `tag:client` or owned by `operator@example.invalid` before applying.
 
 ### Application Gate
-Only apply after explicit authorization from Leon:
+Only apply after explicit authorization from the operator:
 ```bash
 sudo bash -c 'set -a; source /srv/homelab/secrets/tailscale/api.env; \
   curl -fsS -X POST -H "Content-Type: application/json" -u "$TAILSCALE_API_KEY:" \
@@ -269,11 +269,11 @@ sudo bash -c "set -a; source /srv/homelab/secrets/tailscale/api.env; \
 
 ---
 
-## 6. Decision Options for Leon
+## 6. Decision Options for the operator
 
 - **Option A (Recommended - Structured Least Privilege)**:
   Adopt the proposed ACL policy. Restrict `tag:homelab-service` to `tag:client`, `tag:admin`, and `group:operators`. Tag operator devices as `tag:client`.
 - **Option B (User-Identity Bound)**:
-  Restrict service grants strictly to `group:operators` (no device tags required for personal devices, but all devices must be authenticated under `leon@kgbos.com`).
+  Restrict service grants strictly to `group:operators` (no device tags required for personal devices, but all devices must be authenticated under `operator@example.invalid`).
 - **Option C (Defer / Keep Wildcard)**:
   Retain current tailnet-wide open access and accept the finding until additional client tag classification is completed.

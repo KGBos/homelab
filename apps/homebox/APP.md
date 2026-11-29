@@ -10,7 +10,7 @@ verified: 2026-08-11
 
 # Homebox contract
 
-- Private URL: `https://homebox.tailebc581.ts.net`
+- Private URL: `https://homebox.tailnet.example`
 - Tailscale service: `svc:homebox`
 - Loopback listener: `127.0.0.1:7745`
 - Serve backend: `http://127.0.0.1:3122` via `infra/apps/service-gateway`
@@ -28,7 +28,7 @@ enables `no-new-privileges`.
 
 ## First login
 
-1. Open `https://homebox.tailebc581.ts.net` and create the first account while
+1. Open `https://homebox.tailnet.example` and create the first account while
    `HBOX_OPTIONS_ALLOW_REGISTRATION=true`.
 2. After the account exists, set `HBOX_OPTIONS_ALLOW_REGISTRATION: "false"` in
    `compose.yaml`, redeploy, and keep registration off.
@@ -58,6 +58,6 @@ scripts/serve status homebox
 
 ## Current status
 
-`ONLINE` on Core. Canonical HTTPS is `https://homebox.tailebc581.ts.net`
+`ONLINE` on Core. Canonical HTTPS is `https://homebox.tailnet.example`
 via `svc:homebox` and the service-gateway. Registration is disabled.
 Agent API key lives in `secrets/homebox/agent.env` (not in Git).

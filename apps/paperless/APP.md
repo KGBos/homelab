@@ -10,7 +10,7 @@ verified: 2026-08-11
 
 # Paperless-ngx contract
 
-- Private URL: `https://paperless.tailebc581.ts.net`
+- Private URL: `https://paperless.tailnet.example`
 - Tailscale service: `svc:paperless`
 - Loopback listener: `127.0.0.1:8010`
 - Serve backend: `http://127.0.0.1:3121` via `infra/apps/service-gateway`
@@ -50,6 +50,6 @@ scripts/serve status paperless
 
 ## Current status
 
-`ONLINE` on Core. Canonical HTTPS is `https://paperless.tailebc581.ts.net`
+`ONLINE` on Core. Canonical HTTPS is `https://paperless.tailnet.example`
 via `svc:paperless` and the service-gateway. Admin credentials live in
 `paperless.env` (do not commit or paste them).

@@ -12,10 +12,11 @@ services:
       TZ: America/Los_Angeles
       PORT: "3003"
       HOSTNAME: "127.0.0.1"
-      HOMEPAGE_ALLOWED_HOSTS: homepage.tailebc581.ts.net,127.0.0.1,localhost
+      HOMEPAGE_ALLOWED_HOSTS: homepage.${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env},127.0.0.1,localhost
       PUID: "1000"
       PGID: "1000"
       LOG_TARGETS: stdout
+      HOMEPAGE_VAR_TAILNET_DNS: "${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}"
       HOMEPAGE_FILE_IMMICH_KEY: /run/secrets/homepage/immich_api_key
       HOMEPAGE_FILE_BESZEL_USER: /run/secrets/homepage/beszel_username
       HOMEPAGE_FILE_BESZEL_PASS: /run/secrets/homepage/beszel_password

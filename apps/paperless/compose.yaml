@@ -70,7 +70,7 @@ services:
       PAPERLESS_DBENGINE: postgresql
       PAPERLESS_DBNAME: paperless
       PAPERLESS_DBUSER: paperless
-      PAPERLESS_URL: https://paperless.tailebc581.ts.net
+      PAPERLESS_URL: https://paperless.${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}
       PAPERLESS_TIME_ZONE: America/Los_Angeles
       PAPERLESS_OCR_LANGUAGE: eng
       PAPERLESS_TIKA_ENABLED: "1"

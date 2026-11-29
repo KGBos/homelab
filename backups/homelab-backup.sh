@@ -1049,7 +1049,7 @@ snapshot_host_state() {
 }
 
 snapshot_secrets() {
-  local recipients=()
+  local recipients=() sources=(secrets)
   local raw recipient age_args=()
 
   raw="${AGE_RECIPIENTS:-}"
@@ -1070,7 +1070,8 @@ snapshot_secrets() {
     age_args+=(-r "$recipient")
   done
 
-  tar -C /srv/homelab --exclude='secrets/backup/age-identity.txt' -cf - secrets \
+  [[ ! -d /srv/homelab/site ]] || sources+=(site)
+  tar -C /srv/homelab --exclude='secrets/backup/age-identity.txt' -cf - "${sources[@]}" \
     | age "${age_args[@]}" -o "$DEST/secrets.tar.age"
   chmod 0600 "$DEST/secrets.tar.age"
   manifest "encrypted_secrets=age recipients=${#recipients[@]}"

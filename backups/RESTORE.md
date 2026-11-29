@@ -91,8 +91,8 @@ head -c 3000 secrets.tar.age | strings | grep -c X25519   # expect 2
 ### Recover the stamp recovery set from Nexus Kopia
 
 If Core's local stamps are lost, list the Kopia snapshots (`--all`, because a
-rebuilt host is not the `leon@core` identity that wrote them) and pick the newest
-whose source is `leon@core:/srv/homelab/backups/kopia-core-latest`. Restore it
+rebuilt host is not the `operator@core` identity that wrote them) and pick the newest
+whose source is `operator@core:/srv/homelab/backups/kopia-core-latest`. Restore it
 into a directory that does not exist yet (Kopia creates it), then verify the
 recovered stamp files before using them:
 
@@ -114,7 +114,7 @@ restore procedure remains undrilled.
 
 ## 2. Rebuild the host
 
-1. Install Debian 13. Hostname `core`, user `leon`, static lease (address in HOST-INVENTORY.md).
+1. Install Debian 13. Hostname `core`, user `operator`, static lease (address in HOST-INVENTORY.md).
 2. Install host capabilities from `hosts/core/packages.txt` (recovered in step
    4; keep a copy from Git if you have one). Docker Engine and Tailscale come
    from vendor repositories, not plain `apt install`.
@@ -155,7 +155,7 @@ GitHub or Nexus.
 git clone --branch master "$STAMP/homelab-infra.bundle" /srv/homelab/infra
 cd /srv/homelab/infra
 git remote add origin https://github.com/KGBos/homelab-infra.git
-git remote add nexus <user>@nexus.tailebc581.ts.net:lab/homelab
+git remote add nexus <user>@nexus.tailnet.example:lab/homelab
 git fetch origin && git status -sb    # if GitHub is reachable, pick up newer commits
 ```
 
@@ -217,11 +217,11 @@ does not initialize an empty schema and then fight the restore.
 ### SQLite and file blobs
 
 ```bash
-sudo install -d -m 0750 -o leon -g leon /srv/homelab/appdata/{open-webui,beszel,uptime-kuma,vaultwarden,homebox,homebox-companion,pihole,speedtest-tracker}
+sudo install -d -m 0750 -o operator -g operator /srv/homelab/appdata/{open-webui,beszel,uptime-kuma,vaultwarden,homebox,homebox-companion,pihole,speedtest-tracker}
 sudo install -d -m 0750 -o root -g root /srv/homelab/appdata/{home-assistant,mealie,9router}
-sudo install -m 0640 -o leon -g leon "$STAMP/open-webui.db"   /srv/homelab/appdata/open-webui/webui.db
-sudo install -m 0640 -o leon -g leon "$STAMP/beszel-data.db"  /srv/homelab/appdata/beszel/data.db
-sudo install -m 0640 -o leon -g leon "$STAMP/uptime-kuma/kuma.db" /srv/homelab/appdata/uptime-kuma/kuma.db
+sudo install -m 0640 -o operator -g operator "$STAMP/open-webui.db"   /srv/homelab/appdata/open-webui/webui.db
+sudo install -m 0640 -o operator -g operator "$STAMP/beszel-data.db"  /srv/homelab/appdata/beszel/data.db
+sudo install -m 0640 -o operator -g operator "$STAMP/uptime-kuma/kuma.db" /srv/homelab/appdata/uptime-kuma/kuma.db
 sudo tar -C /srv/homelab/appdata/uptime-kuma -xzf "$STAMP/uptime-kuma-files.tar.gz"
 sudo install -m 0640 -o root -g root "$STAMP/vaultwarden/db.sqlite3" /srv/homelab/appdata/vaultwarden/db.sqlite3
 sudo tar -C /srv/homelab/appdata/vaultwarden -xzf "$STAMP/vaultwarden-files.tar.gz"
@@ -232,12 +232,12 @@ sudo install -m 0640 -o root -g root "$STAMP/home-assistant-v2.db" /srv/homelab/
 sudo tar -C /srv/homelab/appdata/home-assistant -xzf "$STAMP/home-assistant-config.tar.gz"
 sudo install -m 0640 -o root -g root "$STAMP/mealie/mealie.db" /srv/homelab/appdata/mealie/mealie.db
 sudo tar -C /srv/homelab/appdata/mealie -xzf "$STAMP/mealie-appdata.tar.gz"
-sudo install -m 0640 -o leon -g leon "$STAMP/speedtest-tracker/database.sqlite" /srv/homelab/appdata/speedtest-tracker/database.sqlite
+sudo install -m 0640 -o operator -g operator "$STAMP/speedtest-tracker/database.sqlite" /srv/homelab/appdata/speedtest-tracker/database.sqlite
 sudo tar -C /srv/homelab/appdata/speedtest-tracker -xzf "$STAMP/speedtest-tracker-appdata.tar.gz"
 sudo tar -C /srv/homelab/appdata -xzf "$STAMP/pihole-appdata.tar.gz"
-sudo install -d -m 0750 -o leon -g leon /srv/homelab/appdata/paperless
+sudo install -d -m 0750 -o operator -g operator /srv/homelab/appdata/paperless
 sudo tar -C /srv/homelab/appdata/paperless -xzf "$STAMP/paperless-files.tar.gz"
-sudo install -d -m 0750 -o leon -g leon /srv/homelab/appdata/paperclip
+sudo install -d -m 0750 -o operator -g operator /srv/homelab/appdata/paperclip
 sudo tar -C /srv/homelab/appdata/paperclip -xzf "$STAMP/paperclip-files.tar.gz"
 sudo install -d -m 0750 -o 1000 -g 1000 /srv/homelab/appdata/paperclip/data
 sudo chown -R -P 1000:1000 /srv/homelab/appdata/paperclip/data
@@ -247,7 +247,7 @@ sudo install -d -m 0750 /srv/homelab/appdata/dograh/minio
 sudo tar -C /srv/homelab/appdata/dograh/minio -xzf "$STAMP/dograh-minio.tar.gz"
 sudo test -d /srv/homelab/appdata/servarr/qbittorrent   # preserved source; only needed if never materialized
 sudo rm -f /srv/homelab/appdata/qbittorrent             # legacy symlink only; never its target
-sudo install -d -m 0750 -o leon -g leon /srv/homelab/appdata/qbittorrent
+sudo install -d -m 0750 -o operator -g operator /srv/homelab/appdata/qbittorrent
 sudo tar -C /srv/homelab/appdata -xzf "$STAMP/qbittorrent-state.tar.gz"
 sudo tar -C /srv/homelab/appdata -xzf "$STAMP/9router-appdata.tar.gz"
 sudo install -d -m 0750 -o 10001 -g 10001 /srv/homelab/appdata/openhands
@@ -318,7 +318,7 @@ with
 `sqlite3 /srv/homelab/appdata/openhands/automation/automations.db 'PRAGMA integrity_check;'`
 (expect `ok`) before starting the app.
 
-`/home/leon/projects` (`/projects` in the container) is **not** in the stamp:
+`/home/operator/projects` (`/projects` in the container) is **not** in the stamp:
 it is external user data that must survive separately. After a rebuild, restore
 or re-clone it and confirm UID `10001` can read and write it, otherwise the
 agent starts but cannot edit code. See

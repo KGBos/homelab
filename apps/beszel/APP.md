@@ -10,7 +10,7 @@ verified: 2026-08-10
 
 # Beszel Hub contract
 
-- Private URL: `https://beszel.tailebc581.ts.net`
+- Private URL: `https://beszel.tailnet.example`
 - Tailscale service: `svc:beszel`
 - Loopback listener: `127.0.0.1:8090`
 - Serve backend: `http://127.0.0.1:3110` via `infra/apps/service-gateway`
@@ -41,7 +41,7 @@ The first deployment intentionally restores only the Hub. Core agent enrollment 
 
 ## Nexus agent
 
-Nexus uses the native Homebrew `beszel-agent` service rather than depending on Colima. Its protected environment file is `~/.config/beszel/beszel-agent.env`, and `HUB_URL` targets `https://beszel.tailebc581.ts.net` for an outbound authenticated WebSocket connection.
+Nexus uses the native Homebrew `beszel-agent` service rather than depending on Colima. Its protected environment file is `~/.config/beszel/beszel-agent.env`, and `HUB_URL` targets `https://beszel.tailnet.example` for an outbound authenticated WebSocket connection.
 
 On 2026-07-29 the native agent was repointed from the retired local Hub (when this host was still named Monolith) to Core and verified healthy with fresh telemetry. The obsolete `Monolith Docker` record used the old `/beszel_socket/beszel.sock` path and was removed with its dependent telemetry after creating this consistent database backup:
 
@@ -54,7 +54,7 @@ SQLite `integrity_check` returned `ok` after cleanup.
 
 ## Core agent
 
-Core uses the native `/opt/beszel-agent/beszel-agent` binary under the enabled `beszel-agent.service`. It connects outbound to `https://beszel.tailebc581.ts.net` and updates the existing `core` system record at `<core-lan-ip>`.
+Core uses the native `/opt/beszel-agent/beszel-agent` binary under the enabled `beszel-agent.service`. It connects outbound to `https://beszel.tailnet.example` and updates the existing `core` system record at `<core-lan-ip>`.
 
 The systemd unit references protected credential files rather than embedding enrollment values:
 
@@ -77,8 +77,8 @@ On 2026-07-29 the full service registry configuration was exported before changi
 C:\ProgramData\beszel-agent\backups\beszel-agent-before-aux-hub.reg
 ```
 
-The agent now targets `https://beszel.tailebc581.ts.net`. After the service restart, its log recorded a successful WebSocket connection to the named Hub and the Core database changed Mainframe at `<lan-host-ip>` to `up` with fresh telemetry.
+The agent now targets `https://beszel.tailnet.example`. After the service restart, its log recorded a successful WebSocket connection to the named Hub and the Core database changed Mainframe at `<lan-host-ip>` to `up` with fresh telemetry.
 
 ## Deferred fleet host
 
-Colossus remains recorded as down. It was intentionally left asleep and untouched at Leon's request; its agent audit and any required Hub URL repair are deferred. Obelisk and Ivan's MacBook Pro remain intentionally retained as offline laptop records.
+Colossus remains recorded as down. It was intentionally left asleep and untouched at the operator’s request; its agent audit and any required Hub URL repair are deferred. Obelisk and Ivan's MacBook Pro remain intentionally retained as offline laptop records.

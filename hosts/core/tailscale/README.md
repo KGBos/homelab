@@ -15,5 +15,5 @@ does not authorize a live tailnet policy change.
 
 Least-privilege Tailscale ACL policy for named Services is proposed, not
 applied, in [LEAST-PRIVILEGE-ACLS.md](./LEAST-PRIVILEGE-ACLS.md) (Issue #108).
-Applying tailnet ACL changes requires explicit sign-off from Leon.
+Applying tailnet ACL changes requires explicit sign-off from the operator.
 

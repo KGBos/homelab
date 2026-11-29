@@ -24,7 +24,7 @@ EOF
 cat >"$tmpdir/status.json" <<'EOF'
 {
   "Self": {
-    "DNSName": "core.tailebc581.ts.net.",
+    "DNSName": "core.tailnet.example.",
     "CapMap": {
       "services/beta": [{"Name": "svc:beta", "Ports": ["tcp:443"]}],
       "services/gamma": [{"Name": "svc:gamma", "Ports": ["tcp:443"]}],
@@ -46,28 +46,28 @@ cat >"$tmpdir/serve.json" <<'EOF'
   "Services": {
     "svc:gamma": {
       "Web": {
-        "gamma.tailebc581.ts.net:443": {
+        "gamma.tailnet.example:443": {
           "Handlers": { "/": { "Proxy": "http://127.0.0.1:5003" } }
         }
       }
     },
     "svc:delta": {
       "Web": {
-        "delta.tailebc581.ts.net:443": {
+        "delta.tailnet.example:443": {
           "Handlers": { "/": { "Proxy": "http://127.0.0.1:5004" } }
         }
       }
     },
     "svc:epsilon": {
       "Web": {
-        "epsilon.tailebc581.ts.net:443": {
+        "epsilon.tailnet.example:443": {
           "Handlers": { "/": { "Proxy": "http://127.0.0.1:5005" } }
         }
       }
     },
     "svc:zeta": {
       "Web": {
-        "zeta.tailebc581.ts.net:443": {
+        "zeta.tailnet.example:443": {
           "Handlers": { "/": { "Proxy": "http://127.0.0.1:5006" } }
         }
       }

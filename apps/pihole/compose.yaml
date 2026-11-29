@@ -17,8 +17,8 @@ services:
       FTLCONF_dns_rateLimit_interval: "0"
       FTLCONF_dns_listeningMode: ALL
       FTLCONF_dns_domainNeeded: "true"
-      FTLCONF_dns_revServers: "true,100.64.0.0/10,100.100.100.100,tailebc581.ts.net"
-      FTLCONF_misc_dnsmasq_lines: "server=/tailebc581.ts.net/100.100.100.100"
+      FTLCONF_dns_revServers: "true,100.64.0.0/10,100.100.100.100,${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}"
+      FTLCONF_misc_dnsmasq_lines: "server=/${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}/100.100.100.100"
       FTLCONF_misc_check_load: "false"
       FTLCONF_ntp_ipv4_active: "false"
       FTLCONF_ntp_ipv6_active: "false"

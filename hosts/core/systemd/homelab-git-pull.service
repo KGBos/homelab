@@ -6,9 +6,9 @@ OnFailure=homelab-backup-onfailure@%n.service
 
 [Service]
 Type=oneshot
-User=leon
-Group=leon
-Environment=HOME=/home/leon
+# Override User and Group in a local drop-in if the checkout uses another account.
+User=operator
+Group=operator
 # Fast-forward only. Auto-deploy is a separate drop-in:
 # homelab-git-pull.auto-deploy.conf → /etc/systemd/system/homelab-git-pull.service.d/
 ExecStart=/srv/homelab/infra/hosts/core/systemd/homelab-git-pull

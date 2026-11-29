@@ -129,7 +129,7 @@ review-gated `homelab-kopia-backup` client remained unenrolled and its unit
 pair disabled and inactive; the legacy client config existed, the legacy timers
 were enabled and active, and a read-only snapshot-list request succeeded.
 Nexus had the server process, listener, and repository path, and Core reached
-the configured HTTPS endpoint with valid TLS. Custody rests on Leon's
+the configured HTTPS endpoint with valid TLS. Custody rests on the operator’s
 2026-10-08 answered owner statement under issue #103 (the key is "saved in his
 keychain and kept offline in his head"; agents did not inspect it, and #103
 records that this decision does not by itself record `READY_TO_ACTIVATE`).
@@ -338,7 +338,7 @@ server-authentication credential are recovery material, not ordinary appdata.
 
 - Core may hold the minimum root-readable operational material needed for an
   unattended client run, but the recovery copy must be held independently in
-  Leon's password manager and a separate offline/encrypted custody location.
+  the operator’s password manager and a separate offline/encrypted custody location.
 - Do not keep the only Kopia recovery credential on Nexus, Core, or inside the
   Kopia repository it unlocks. Do not put it in Git, a snapshot manifest, a
   journal line, or a pull request.
@@ -350,7 +350,7 @@ server-authentication credential are recovery material, not ordinary appdata.
 - Before activation, verify that a recovery operator can obtain the needed
   credentials without relying on the failed host or on a live Kopia service.
   Record only the custody locations and validation outcome, never values.
-- Custody verified 2026-10-17. Leon's 2026-10-08 owner statement covers the
+- Custody verified 2026-10-17. the operator’s 2026-10-08 owner statement covers the
   independent password-manager and offline custody. An off-Core restore of the
   paired database dump from the Nexus repository (local repository config, no
   Core involvement and no running API service) reproduced the recorded dump
@@ -454,7 +454,7 @@ All five conditions are satisfied:
    recurring post-activation drill and remains open.
 4. Failure paging and stale-point freshness alerting were injected and observed
    with journal evidence.
-5. Custody follows Leon's 2026-10-08 owner statement, and an off-Core restore
+5. Custody follows the operator’s 2026-10-08 owner statement, and an off-Core restore
    from Nexus reproduced the paired dump hash without relying on Core.
 
 The legacy unquiesced `kopia-immich-hourly.timer` was retired in the same

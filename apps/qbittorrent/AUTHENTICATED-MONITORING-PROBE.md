@@ -60,7 +60,7 @@ Once the authenticated probe is active, qBittorrent does not require loopback au
   "web_ui_reverse_proxies_list": "127.0.0.1",
   "web_ui_csrf_protection_enabled": true,
   "web_ui_host_header_validation_enabled": true,
-  "web_ui_domain_list": "qbittorrent.tailebc581.ts.net;127.0.0.1;localhost"
+  "web_ui_domain_list": "qbittorrent.tailnet.example;127.0.0.1;localhost"
 }
 ```
 
@@ -87,7 +87,7 @@ Once the authenticated probe is active, qBittorrent does not require loopback au
 To apply this architecture safely without service disruption:
 
 ### Step 1: Create Uptime Kuma Push Monitor
-In Uptime Kuma Web UI (`https://uptime-kuma.tailebc581.ts.net`):
+In Uptime Kuma Web UI (`https://uptime-kuma.tailnet.example`):
 1. Add new Monitor:
    - **Type**: `Push`
    - **Name**: `qBittorrent transfer status`
@@ -125,7 +125,7 @@ sudo /usr/local/libexec/homelab/qbittorrent-transfer-monitor --require-connected
 ### Step 4: Apply Strict Zero-Bypass Preferences
 ```bash
 curl -fsS -X POST \
-  --data-urlencode 'json={"bypass_local_auth":false,"bypass_auth_subnet_whitelist_enabled":false,"bypass_auth_subnet_whitelist":"","web_ui_reverse_proxy_enabled":true,"web_ui_reverse_proxies_list":"127.0.0.1","web_ui_csrf_protection_enabled":true,"web_ui_host_header_validation_enabled":true,"web_ui_domain_list":"qbittorrent.tailebc581.ts.net;127.0.0.1;localhost"}' \
+  --data-urlencode 'json={"bypass_local_auth":false,"bypass_auth_subnet_whitelist_enabled":false,"bypass_auth_subnet_whitelist":"","web_ui_reverse_proxy_enabled":true,"web_ui_reverse_proxies_list":"127.0.0.1","web_ui_csrf_protection_enabled":true,"web_ui_host_header_validation_enabled":true,"web_ui_domain_list":"qbittorrent.tailnet.example;127.0.0.1;localhost"}' \
   http://127.0.0.1:8180/api/v2/app/setPreferences
 ```
 
@@ -139,11 +139,11 @@ scripts/seed-kuma
 
 ## 6. Verifiable Evidence Template for Issue Closure
 
-When live execution is completed with Leon's sign-off, close Issue #264 with:
+When live execution is completed with the operator’s sign-off, close Issue #264 with:
 
 ```bash
 # 1. Unauthenticated Tailscale preferences probe -> MUST BE 403
-curl -sS -o /dev/null -w '%{http_code}\n' https://qbittorrent.tailebc581.ts.net/api/v2/app/preferences
+curl -sS -o /dev/null -w '%{http_code}\n' https://qbittorrent.tailnet.example/api/v2/app/preferences
 
 # 2. Unauthenticated Loopback preferences probe -> MUST BE 403 (Zero Bypass Verified!)
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8180/api/v2/app/preferences

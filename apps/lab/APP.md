@@ -10,7 +10,7 @@ verified: 2026-08-11
 
 # Lab launchpad contract
 
-- Private URL: `https://lab.tailebc581.ts.net`
+- Private URL: `https://lab.tailnet.example`
 - Tailscale service: `svc:lab`
 - Loopback listener: `127.0.0.1:3090`
 - Deployment: `/srv/homelab/infra/apps/lab` (`scripts/deploy lab`)
@@ -21,7 +21,7 @@ verified: 2026-08-11
 ## Purpose
 
 Daily launchpad for the homelab: grouped app links, orientation, and a recovery
-map. Homepage (`https://homepage.tailebc581.ts.net`) remains the widget / ops
+map. Homepage (`https://homepage.tailnet.example`) remains the widget / ops
 dashboard. Not a wiki and not a monitoring product — the live pulse links out to
 the Uptime Kuma status page.
 
@@ -54,7 +54,7 @@ sudo tailscale serve --yes --service=svc:lab --https=443 http://127.0.0.1:3090
 Optional device-Serve rollback while waiting for host approval:
 
 ```bash
-sudo tailscale serve --yes https://core.tailebc581.ts.net:3090 http://127.0.0.1:3090
+sudo tailscale serve --yes https://core.tailnet.example:3090 http://127.0.0.1:3090
 ```
 
 ## Verification

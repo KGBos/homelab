@@ -11,7 +11,7 @@ verified: 2026-08-29
 # stirling-pdf contract
 
 - Loopback listener: `127.0.0.1:8088`
-- Tailscale service: `svc:stirling-pdf` (`https://stirling-pdf.tailebc581.ts.net`)
+- Tailscale service: `svc:stirling-pdf` (`https://stirling-pdf.tailnet.example`)
 - Deployment: `/srv/homelab/infra/apps/stirling-pdf` (`scripts/deploy stirling-pdf`)
 - Data: none (stateless in-memory/temp document processing toolbox)
 - Secrets: none

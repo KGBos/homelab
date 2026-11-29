@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Poll origin/master and fast-forward Core to it when the worktree is clean.
-# Leon's merge to master is the deploy approval: there is no separate promotion
+# The operator's merge to master is the deploy approval: there is no separate promotion
 # step. Roll back by reverting the PR on master; this tick follows the revert.
 # Never merges divergent histories. Never touches a dirty tree.
 # Auto-deploy is opt-in (--auto-deploy or HL_AUTO_DEPLOY=1) and runs scripts/reconcile,

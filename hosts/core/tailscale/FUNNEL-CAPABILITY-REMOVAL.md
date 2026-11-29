@@ -1,7 +1,7 @@
 # Shared `tag:app` Funnel-capability removal plan
 
 Status: **plan only**. This is not an authorization to change the live tailnet
-policy, Funnel, Serve, firewall, or any host. Leon recorded on 2026-10-08 that
+policy, Funnel, Serve, firewall, or any host. the operator recorded on 2026-10-08 that
 Home Assistant must not have a Funnel and asked for this plan
 ([#323](https://github.com/KGBos/homelab-infra/issues/323)). Applying the
 policy change still needs his separate explicit authorization after the live
@@ -44,9 +44,9 @@ removed. Confirm the live `nodeAttrs` target before editing:
 | Surface | Current contract | Effect of removing Funnel from `tag:app` |
 | --- | --- | --- |
 | Home Assistant | No Funnel; private `svc:home-assistant` | Intended. Capability to create a public HA route goes away. |
-| Tesla portal | No Funnel configured; a future public route would need Leon's explicit approval | A later approved Funnel would also need a **new**, narrower `nodeAttrs` target. Do not treat this plan as approval for a Tesla Funnel. |
+| Tesla portal | No Funnel configured; a future public route would need the operator’s explicit approval | A later approved Funnel would also need a **new**, narrower `nodeAttrs` target. Do not treat this plan as approval for a Tesla Funnel. |
 | Stremio helper | No public route configured | Same as Tesla portal. |
-| Other `tag:app` hosts and apps | Private named Services | Private Serve stays. Any future Funnel on those hosts needs its own grant and Leon's approval. |
+| Other `tag:app` hosts and apps | Private named Services | Private Serve stays. Any future Funnel on those hosts needs its own grant and the operator’s approval. |
 | Untagged user devices (`autogroup:member`) | Unknown until live policy is read | If Funnel is granted to members rather than `tag:app`, editing the wrong `nodeAttrs` row would miss Core or would strip Funnel from laptops. Refresh live policy; do not assume the target. |
 
 Tagged Core cannot use Tailscale SSH to untagged user devices
@@ -68,7 +68,7 @@ tracked in [#108](https://github.com/KGBos/homelab-infra/issues/108).
 
 ## Prepare (still unauthorized)
 
-Do this only when Leon has authorized a **read-only** live policy capture, or
+Do this only when the operator has authorized a **read-only** live policy capture, or
 as part of an authorized apply window. Record commands and output on #323.
 Redact tokens, emails, and keys.
 
@@ -108,7 +108,7 @@ Redact tokens, emails, and keys.
      be empty).
    - If a broader target such as `autogroup:member` or `*` is what actually
      grants Core Funnel, **stop**. That is a different blast radius than this
-     `tag:app` plan. Return to Leon with the observed target before editing.
+     `tag:app` plan. Return to the operator with the observed target before editing.
    - If Core has Funnel from more than one matching `nodeAttrs` row, Tailscale
      combines matching permissions. Removing only one row may not clear
      `Self.CapMap`. List every matching row.
@@ -118,7 +118,7 @@ Redact tokens, emails, and keys.
 
 ## Authorized apply (not granted by this file)
 
-When Leon separately authorizes this exact policy edit:
+When the operator separately authorizes this exact policy edit:
 
 1. Recapture policy and Serve JSON. If they differ from the rollback packet,
    stop and refresh the plan.
@@ -129,7 +129,7 @@ When Leon separately authorizes this exact policy edit:
 4. Re-check Serve JSON: private named Services still present; still no
    `AllowFunnel`.
 5. From another authorized tailnet device, load
-   `https://home-assistant.tailebc581.ts.net/` and confirm the authenticated UI
+   `https://home-assistant.tailnet.example/` and confirm the authenticated UI
    still works.
 6. Record the new policy hash, CapMap evidence, and private-URL result on #323.
 

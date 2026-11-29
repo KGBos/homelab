@@ -52,7 +52,7 @@ Source `100.64.0.0/10` is the Tailscale CGNAT range; `10.0.0.0/22` is the LAN;
 | 32768:60999 | udp | tailnet, LAN | `dograh-webrtc-*` | Ephemeral aioice/WebRTC ports for Dograh's host-networked API | **Candidate now** — see below |
 | 8000 | tcp | Docker only | `dograh-api-from-docker` | The Dograh UI container reaching the host-networked API. Not reachable from tailnet or LAN. | Dograh's API stops using host networking |
 | 8188 | tcp | Docker only | `comfy-proxy-from-docker` | Docker bridge containers (e.g. 9Router) reaching host-networked ComfyUI affinity proxy (`comfy_proxy.py`). | 9Router or ComfyUI affinity proxy is retired |
-| 445 | tcp | tailnet | `smb-tailnet` | Samba for operator `leon`; shares are listed in [`../samba/README.md`](../samba/README.md). Not a Tailscale Service; direct MagicDNS:445. | Operator SMB into Core is retired |
+| 445 | tcp | tailnet | `smb-tailnet` | Samba for operator `operator`; shares are listed in [`../samba/README.md`](../samba/README.md). Not a Tailscale Service; direct MagicDNS:445. | Operator SMB into Core is retired |
 | 53 | tcp, udp | LAN | `pihole-lan` | Pi-hole DNS for Deco DHCP (`<core-lan-ip>`). Tailnet DNS uses `tailscale0` (accepted before UFW). | Pi-hole LAN DNS is retired |
 | 22 | tcp | LAN (`10.0.0.0/22`) | `ssh-lan-fallback` | Key-only LAN SSH fallback when Tailscale is down (#753). | Out-of-band IP-KVM makes LAN SSH redundant |
 
@@ -65,7 +65,7 @@ anyway: they are the narrow, intentional grant, and they must survive removal of
 the Dograh range.
 
 **The Dograh range is a removal candidate.** It exists only for *browser* voice
-calls, and browser voice was **skipped on 2026-08-10** by Leon — see
+calls, and browser voice was **skipped on 2026-08-10** by the operator — see
 the historical close record preserved in Git history.
 Dograh's HTTPS path through `svc:dograh` does not need it. Before deleting,
 confirm no in-flight browser-media work is planned, then remove both rules and

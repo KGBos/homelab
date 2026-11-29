@@ -4,7 +4,7 @@ listen: 127.0.0.1:8180, *:6881
 data: /srv/homelab/appdata/qbittorrent
 secrets: /srv/homelab/secrets/qbittorrent/webui-credentials, /srv/homelab/secrets/qbittorrent/uptime-kuma-push-url
 backup: qbittorrent-state.tar.gz
-verify: test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://qbittorrent.tailebc581.ts.net/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:8180/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:3115/api/v2/app/preferences)" = 403 && test -x /usr/local/libexec/homelab/qbittorrent-transfer-monitor
+verify: test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://qbittorrent.tailnet.example/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:8180/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:3115/api/v2/app/preferences)" = 403 && test -x /usr/local/libexec/homelab/qbittorrent-transfer-monitor
 verified: pending
 -->
 
@@ -18,7 +18,7 @@ acquisition. There is no Radarr, Sonarr, Prowlarr, Decypharr, or other Servarr
 component in this app, and no import/rename/move logic: downloads stay in the
 staging path and are seeded in place.
 
-- Private URL: `https://qbittorrent.tailebc581.ts.net`
+- Private URL: `https://qbittorrent.tailnet.example`
 - Tailscale service: `svc:qbittorrent` (define/advertise state is confirmed at
   deploy time; see [Live prerequisites](#live-prerequisites-operator))
 - Loopback WebUI: `http://127.0.0.1:8180`
@@ -27,7 +27,7 @@ staging path and are seeded in place.
 - Deployment: `/srv/homelab/infra/apps/qbittorrent` (`scripts/deploy qbittorrent`)
 - Source image digest: `sha256:65c5c08ef4adf2c971b3a20f9440fa17a2061584141e0f2eaf501a09baf79e70`
   (`ghcr.io/hotio/qbittorrent:release`)
-- Runs as `PUID`/`PGID` `1000` (`leon`), matching the preserved appdata and
+- Runs as `PUID`/`PGID` `1000` (`operator`), matching the preserved appdata and
   `/srv/data` ownership used by the retired stack.
 
 ## Endpoints
@@ -55,7 +55,7 @@ is used, authenticate and send `POST /api/v2/app/setPreferences`; never put
 credentials or the Push URL in command arguments or logs.
 
 ```json
-{"bypass_local_auth":false,"bypass_auth_subnet_whitelist_enabled":true,"bypass_auth_subnet_whitelist":"127.0.0.1/32","web_ui_reverse_proxy_enabled":true,"web_ui_reverse_proxies_list":"127.0.0.1","web_ui_csrf_protection_enabled":true,"web_ui_host_header_validation_enabled":true,"web_ui_domain_list":"qbittorrent.tailebc581.ts.net;127.0.0.1;localhost"}
+{"bypass_local_auth":false,"bypass_auth_subnet_whitelist_enabled":true,"bypass_auth_subnet_whitelist":"127.0.0.1/32","web_ui_reverse_proxy_enabled":true,"web_ui_reverse_proxies_list":"127.0.0.1","web_ui_csrf_protection_enabled":true,"web_ui_host_header_validation_enabled":true,"web_ui_domain_list":"qbittorrent.tailnet.example;127.0.0.1;localhost"}
 ```
 
 After an authorized application, verify that unauthenticated requests through
@@ -126,7 +126,7 @@ running while its appdata path is replaced (`scripts/stop qbittorrent`, or
 scripts/stop qbittorrent                                            # container stopped (skip if it never deployed)
 sudo test -d /srv/homelab/appdata/servarr/qbittorrent          # preserved rollback source must exist
 sudo rm -f /srv/homelab/appdata/qbittorrent                    # legacy symlink only, never its target
-sudo install -d -m 0750 -o leon -g leon /srv/homelab/appdata/qbittorrent
+sudo install -d -m 0750 -o operator -g operator /srv/homelab/appdata/qbittorrent
 sudo rsync -a /srv/homelab/appdata/servarr/qbittorrent/ /srv/homelab/appdata/qbittorrent/
 ```
 
@@ -170,7 +170,7 @@ Restore:
 sudo docker compose --project-directory apps/qbittorrent -f apps/qbittorrent/compose.yaml stop
 sudo test -d /srv/homelab/appdata/servarr/qbittorrent   # preserved source; only needed if never materialized
 sudo rm -f /srv/homelab/appdata/qbittorrent             # legacy symlink only; see the note below
-sudo install -d -m 0750 -o leon -g leon /srv/homelab/appdata/qbittorrent
+sudo install -d -m 0750 -o operator -g operator /srv/homelab/appdata/qbittorrent
 sudo tar -C /srv/homelab/appdata -xzf "$STAMP/qbittorrent-state.tar.gz"
 sudo docker compose --project-directory apps/qbittorrent -f apps/qbittorrent/compose.yaml up -d
 ```
@@ -198,7 +198,7 @@ Global share limit (live preference):
   the only writable payload tree, so this action cannot reach `/data/media`,
   `/srv/vault`, or another host path.
 
-Leon approved this rotation for issue #228: drained seeding payload must not
+the operator approved this rotation for issue #228: drained seeding payload must not
 keep consuming disk. Scope is qBittorrent-owned content under `/data/torrents`
 only. `/data/media`, `/srv/vault`, and anything outside `/data/torrents` is
 never deleted by this rule. Manual adds inherit the same global limit; RSS
@@ -213,7 +213,7 @@ amendment 2026-10-01.
 Automated feeding uses qBittorrent's built-in RSS auto-downloader (no new app).
 Revisit autobrr only if a 7-day trial shows weak ratio gains.
 
-### Operator: build and paste the feed (Leon)
+### Operator: build and paste the feed (the operator)
 
 1. In IPTorrents, create a personal RSS URL for the categories you want, with
    freeleech only (`free=on` on the feed URL).
@@ -234,7 +234,7 @@ repack processing, leave smart episode filters empty, and keep auto-download
 disabled. Refresh the RSS view and inspect article titles in the WebUI only;
 never copy or export full article data because links can contain passkeys.
 
-Leon spot-checks a few titles on the site and confirms they are freeleech. If
+the operator spot-checks a few titles on the site and confirms they are freeleech. If
 `free=on` does not filter the feed, stop and open a follow-up for autobrr.
 
 ### Category and rule (Core)
@@ -248,7 +248,7 @@ leave `mustContain` empty, and set `mustNotContain` to
 ratio limit `-2`, seeding time limit `20220`, inactive seeding time limit `-2`,
 and share-limit action `RemoveWithContent`.
 
-Keep RSS auto-download disabled until Leon has reviewed the dry-run titles and
+Keep RSS auto-download disabled until the operator has reviewed the dry-run titles and
 confirmed the freeleech filter. Only then enable auto-download in the WebUI.
 
 Watch the first grabs in the authenticated WebUI: category `ipt-auto`, at most 5
@@ -327,14 +327,14 @@ scripts/serve status qbittorrent
 `scripts/serve status` proves definition, host registration, and the local backend;
 it is not end-to-end proof. Also confirm Core appears in the matching
 `service-host` CapMap entry and load
-`https://qbittorrent.tailebc581.ts.net` from another authorized tailnet device.
+`https://qbittorrent.tailnet.example` from another authorized tailnet device.
 
 ## Verify
 
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8180/   # expect 200 (login page)
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3115/   # gateway → WebUI
-curl -sS -o /dev/null -w '%{http_code}\n' https://qbittorrent.tailebc581.ts.net/api/v2/app/preferences # expect 403 without credentials
+curl -sS -o /dev/null -w '%{http_code}\n' https://qbittorrent.tailnet.example/api/v2/app/preferences # expect 403 without credentials
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8180/api/v2/app/preferences # expect 403 without credentials
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3115/api/v2/app/preferences # expect 403 without credentials
 sudo docker exec qbittorrent test -w /data/torrents                  # seeding path writable
@@ -365,7 +365,7 @@ The probe and its units are defined in
 [`hosts/core/operations/qbittorrent-transfer-monitor`](../../hosts/core/operations/qbittorrent-transfer-monitor)
 and `hosts/core/systemd/qbittorrent-transfer-monitor.{service,timer}`. Install
 the executable under a root-owned path; never run root services from the
-Leon-owned checkout. The service is not installed or enabled by this PR.
+the operator-owned checkout. The service is not installed or enabled by this PR.
 Installing the files, creating the Push monitor and token, applying qBittorrent
 preferences, and enabling the timer each require explicit live authorization.
 Authorized live cutover order, tracked in
@@ -384,7 +384,7 @@ and [Uptime Kuma Push API](https://github.com/louislam/uptime-kuma/wiki/Internal
 End-to-end check from another authorized tailnet device:
 
 ```bash
-curl -fsS -o /dev/null -w '%{http_code}\n' https://qbittorrent.tailebc581.ts.net/
+curl -fsS -o /dev/null -w '%{http_code}\n' https://qbittorrent.tailnet.example/
 ```
 
 Once the live deploy checks pass, record that date in this contract's

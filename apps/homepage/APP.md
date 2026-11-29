@@ -10,7 +10,7 @@ verified: 2026-08-11
 
 # Homepage contract
 
-- Private URL: `https://homepage.tailebc581.ts.net`
+- Private URL: `https://homepage.tailnet.example`
 - Tailscale service: `svc:homepage` (`tcp:443`, `tag:homelab-service`)
 - Loopback listener: `127.0.0.1:3003`
 - Serve backend: `http://127.0.0.1:3119` via `infra/apps/service-gateway`
@@ -24,7 +24,7 @@ verified: 2026-08-11
 Widget / ops dashboard for named Tailscale Services. Core app links match the
 Lab launchpad; this dashboard also lists worker services (Ollama, LM Studio,
 ComfyUI, Speaches, SwarmUI) with siteMonitor dots. Daily front door is Lab
-(`https://lab.tailebc581.ts.net`).
+(`https://lab.tailnet.example`).
 
 ## Storage contract
 
@@ -33,14 +33,14 @@ ComfyUI, Speaches, SwarmUI) with siteMonitor dots. Daily front door is Lab
   before every deploy.
 - No Docker socket mount. Container stats / label discovery are out of scope
   until a GET-only proxy integration is deliberately added.
-- Widget secrets live under `/srv/homelab/secrets/homepage/` (`root:leon 0640`,
+- Widget secrets live under `/srv/homelab/secrets/homepage/` (`root:operator 0640`,
   dir `0750`), provisioned by `operations/provision-widget-secrets` and mounted
   read-only at `/run/secrets/homepage`. Compose passes them as `HOMEPAGE_FILE_*`;
   YAML uses `{{HOMEPAGE_FILE_*}}` placeholders. Do not put API keys in Git.
-  Homepage runs as UID/GID 1000 (`leon`), so the group read bit is required.
+  Homepage runs as UID/GID 1000 (`operator`), so the group read bit is required.
 - Immich key is a dedicated `homepage-widget` API key with `server.statistics`
   only. Beszel uses a dedicated PocketBase superuser
-  `homepage-widget@homelab.local` (not Leon’s login). Pi-hole’s widget key is a
+  `homepage-widget@homelab.local` (not the operator’s login). Pi-hole’s widget key is a
   copy of `FTLCONF_webserver_api_password` from `secrets/pihole/pihole.env`.
   The retired Servarr/Decypharr widget credentials were removed with the media
   stack (decision 0007).
@@ -71,7 +71,7 @@ sudo tailscale serve --yes --service=svc:homepage --https=443 http://127.0.0.1:3
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3003/   # expect 200
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3119/   # gateway → app
 scripts/serve status homepage                                            # expect ONLINE
-curl -fsS -o /dev/null -w '%{http_code}\n' https://homepage.tailebc581.ts.net/
+curl -fsS -o /dev/null -w '%{http_code}\n' https://homepage.tailnet.example/
 # HTTPS may fail with a cert error while ACME is rate-limited; loopback +
 # `scripts/serve status homepage` (ONLINE) are the authoritative local checks.
 # See STATUS.md Homepage row.

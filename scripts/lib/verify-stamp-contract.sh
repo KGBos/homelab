@@ -4,7 +4,7 @@
 # Why this exists: backups/homelab-backup.sh runs under `sudo -n` and creates
 # automated/ as 0750 root:root, each stamp as 0700 root:root, and every
 # artifact as 0600 root:root. The pre-deploy recovery-point gate in
-# scripts/deploy runs as the deploy user (homelab-git-pull, user leon), so it
+# scripts/deploy runs as the deploy user (homelab-git-pull), so it
 # cannot traverse a stamp it just asked root to create: a complete stamp then
 # looks "missing or incomplete", and every hookless stateful deploy fails
 # closed after taking a full backup.

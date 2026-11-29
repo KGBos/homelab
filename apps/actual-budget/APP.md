@@ -10,7 +10,7 @@ verified: 2026-08-10
 
 # Actual Budget contract
 
-- Private URL: `https://actual-budget.tailebc581.ts.net`
+- Private URL: `https://actual-budget.tailnet.example`
 - Tailscale service: `svc:actual-budget`
 - Loopback listener: `127.0.0.1:5006`
 - Serve backend: `http://127.0.0.1:3106` via `infra/apps/service-gateway`
@@ -65,7 +65,7 @@ Core also holds the same SHA256SUMS under `/srv/homelab/backups/actual-budget/`.
 
 ## Current status
 
-Migrated 2026-08-02. Core `actual-server` is healthy on `127.0.0.1:5006` with checksum-matched state. Canonical HTTPS `https://actual-budget.tailebc581.ts.net` is live via `svc:actual-budget`. The temporary `core:5006` Serve route was removed after cutover. Nexus container `actual-budget-actual_server-1` remains stopped; `~/docker/actual-budget` is retained for rollback.
+Migrated 2026-08-02. Core `actual-server` is healthy on `127.0.0.1:5006` with checksum-matched state. Canonical HTTPS `https://actual-budget.tailnet.example` is live via `svc:actual-budget`. The temporary `core:5006` Serve route was removed after cutover. Nexus container `actual-budget-actual_server-1` remains stopped; `~/docker/actual-budget` is retained for rollback.
 
 ## Cutover and rollback
 

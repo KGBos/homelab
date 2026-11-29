@@ -173,7 +173,7 @@ Two credentials are outside the encrypted app secret archive:
 
 The qBittorrent transfer monitor is prepared but not installed or enabled.
 Its service runs as root, so install the reviewed probe into a root-owned
-location rather than executing it from the Leon-owned repository checkout.
+location rather than executing it from the the operator-owned repository checkout.
 The WebUI credentials file and the separate Uptime Kuma Push URL must both be
 root-owned mode `0400` or `0600`. Creating the Push monitor, storing its URL,
 installing the probe and units, applying qBittorrent preferences, and enabling

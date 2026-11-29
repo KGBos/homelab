@@ -1,5 +1,5 @@
 [Unit]
-Description=Kopia scheduled snapshots for core (leon@core)
+Description=Kopia scheduled snapshots for core
 Wants=network-online.target
 After=network-online.target
 OnFailure=homelab-backup-onfailure@%n.service
