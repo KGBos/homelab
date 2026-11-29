@@ -2,7 +2,7 @@ name: home-assistant
 
 services:
   homeassistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.8.0@sha256:a21689ef0510df9760ee11bab4d6b2fef3ed5c1a29ed9c3224271597a23729eb
+    image: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
     container_name: home-assistant
     oom_score_adj: -500
     restart: unless-stopped
