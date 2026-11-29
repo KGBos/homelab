@@ -2,7 +2,7 @@ name: homebox-companion
 
 services:
   homebox-companion-chatgpt:
-    image: ghcr.io/berriai/litellm@sha256:87f34979b9f8cb274fac90ca8a4fdda07d8480de22755562a26adeb95ce20d02 # hl-track: main-stable
+    image: ghcr.io/berriai/litellm:v1.102.1@sha256:87f34979b9f8cb274fac90ca8a4fdda07d8480de22755562a26adeb95ce20d02
     container_name: homebox-companion-chatgpt
     restart: unless-stopped
     network_mode: host
@@ -33,7 +33,7 @@ services:
         max-file: "3"
 
   homebox-companion:
-    image: ghcr.io/duelion/homebox-companion@sha256:3c381c647f9ec776e1b6d7d49164591c78ef1af5a29a6cae343542ffcffd15c4 # hl-track: 3.0.2
+    image: ghcr.io/duelion/homebox-companion:3.0.2@sha256:3c381c647f9ec776e1b6d7d49164591c78ef1af5a29a6cae343542ffcffd15c4
     container_name: homebox-companion
     restart: unless-stopped
     # Host network so the app can reach Homebox :7745, the ChatGPT OAuth
