@@ -104,7 +104,7 @@ services:
         max-file: "3"
 
   redis:
-    image: valkey/valkey:9.1.0@sha256:4963247afc4cd33c7d3b2d2816b9f7f8eeebab148d29056c2ca4d7cbc966f2d9
+    image: valkey/valkey:9.2.1@sha256:169567d6288e5f08aa141847c0c3e0864a32e727682ca6f052a20567c7103ef8
     container_name: photos-redis
     restart: unless-stopped
     security_opt:
