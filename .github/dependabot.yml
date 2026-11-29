@@ -20,6 +20,12 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 10
+    # A Postgres major can't open the previous major's data directory
+    # (photos went down on 2026-11-29 when 14 -> 16 merged). Moving a database
+    # to a new major is a manual dump-and-restore, so Dependabot never offers one.
+    ignore:
+      - dependency-name: "*postgres"
+        update-types: ["version-update:semver-major"]
     groups:
       app-images:
         update-types:
