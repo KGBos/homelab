@@ -2,7 +2,7 @@ name: service-gateway
 
 services:
   gateway:
-    image: docker.io/library/nginx:alpine@sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2
+    image: docker.io/library/nginx:1.31.6-alpine@sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2
     container_name: service-gateway
     restart: unless-stopped
     # Host network is required: app backends bind 127.0.0.1 only and are

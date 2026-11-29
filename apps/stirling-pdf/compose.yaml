@@ -2,7 +2,7 @@ name: stirling-pdf
 
 services:
   stirling-pdf:
-    image: docker.io/stirlingtools/stirling-pdf:latest-ultra-lite@sha256:bc5dcc1c024f57ab698439ae0bdde2118c33dfb821d379b6de9bf57ffc96e38e
+    image: docker.io/stirlingtools/stirling-pdf:3.0.0-ultra-lite@sha256:bc5dcc1c024f57ab698439ae0bdde2118c33dfb821d379b6de9bf57ffc96e38e
     container_name: stirling-pdf
     restart: unless-stopped
     ports:

@@ -2,7 +2,7 @@ name: pihole
 
 services:
   pihole:
-    image: docker.io/pihole/pihole:latest@sha256:5b9c8cf51de7d6d3f2240dbe72baf5f06e1fd39cb4d77a99fab4fa13e23bd1be
+    image: docker.io/pihole/pihole:2026.09.0@sha256:5b9c8cf51de7d6d3f2240dbe72baf5f06e1fd39cb4d77a99fab4fa13e23bd1be
     container_name: pihole
     oom_score_adj: -500
     shm_size: 256m

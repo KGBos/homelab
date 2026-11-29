@@ -2,7 +2,7 @@ name: beszel
 
 services:
   hub:
-    image: henrygd/beszel@sha256:897e807a065adf8e89e30ae0cd79d1f5e38fe84ccaffbc418bde9d3cdca4eacc
+    image: henrygd/beszel:0.20.0@sha256:897e807a065adf8e89e30ae0cd79d1f5e38fe84ccaffbc418bde9d3cdca4eacc
     container_name: beszel-hub
     restart: unless-stopped
     user: "1000:1000"
