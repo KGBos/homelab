@@ -1,0 +1,10 @@
+[Unit]
+Description=Page ntfy when %i fails
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/hosts/core/systemd/homelab-backup-onfailure %i
+Nice=10
+UMask=0077

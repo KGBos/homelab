@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Stop managed Compose applications on Core without removing containers.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/lock.sh
+source "$ROOT/scripts/lib/lock.sh"
+# shellcheck source=lib/core-apps.sh
+source "$ROOT/scripts/lib/core-apps.sh"
+MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+DRY_RUN=0 ALL=0 APP=""
+
+usage() {
+  cat <<'EOF'
+Stop a managed homelab application on Core (compose stop; containers kept).
+Usage: scripts/stop [--dry-run] <app|--all>
+EOF
+}
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --all) ALL=1; shift ;;
+    -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *) [[ -z "$APP" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; APP="$1"; shift ;;
+  esac
+done
+[[ "$ALL" -eq 1 && -n "$APP" ]] && { echo "Use either --all or one app." >&2; exit 2; }
+[[ "$ALL" -eq 1 || -n "$APP" ]] || { usage >&2; exit 2; }
+[[ -f "$MANAGED_FILE" ]] || { echo "Missing managed-app list: $MANAGED_FILE" >&2; exit 1; }
+
+is_managed() { hl_roster_has "$MANAGED_FILE" "$1"; }
+managed_apps() { hl_roster_lines "$MANAGED_FILE"; }
+compose() { hl_compose "$ROOT" "$@"; }
+run() {
+  if [[ "$DRY_RUN" -eq 1 ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'; else "$@"; fi
+}
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  lock_rc=0
+  hl_acquire_mutator_lock || lock_rc=$?
+  if [[ "$lock_rc" -ne 0 ]]; then
+    hl_report_mutator_lock_failure "$lock_rc"
+    exit "$lock_rc"
+  fi
+fi
+
+stop_one() {
+  local app="$1"
+  local app_dir="$ROOT/apps/$app"
+  is_managed "$app" || { echo "Refusing unmanaged app: $app" >&2; return 2; }
+  [[ -f "$app_dir/compose.yaml" ]] || { echo "Missing $app_dir/compose.yaml" >&2; return 1; }
+  echo "==> $app: stop"
+  run compose "$app" stop
+  if [[ "$DRY_RUN" -eq 0 ]]; then compose "$app" ps; fi
+  echo "==> $app: stop complete"
+}
+
+if [[ "$ALL" -eq 1 ]]; then
+  failed=0
+  while IFS= read -r app; do stop_one "$app" || failed=1; done < <(managed_apps)
+  exit "$failed"
+fi
+stop_one "$APP"

@@ -1,0 +1,9 @@
+[Unit]
+Description=Kopia scheduled snapshots for core (leon@core)
+Wants=network-online.target
+After=network-online.target
+OnFailure=homelab-backup-onfailure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/backups/kopia-core-snapshot.sh

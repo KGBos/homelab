@@ -1,0 +1,27 @@
+# Managed applications approved for automatic deployment after a clean fast-forward.
+# Stateful applications (listed in config/stateful-apps.txt) are automatically
+# protected by mandatory pre-flight backup hooks before container recreation.
+#
+# Manual deployment exceptions (managed apps intentionally excluded from auto-deploy):
+# - photos: Staging instance on loopback :2284; manual until photo archive cutover and backup are verified.
+# - qbittorrent: Long-running private-tracker seeding state with published :6881 BitTorrent listener (#228).
+# - stirling-pdf: On-demand document utility with private Tailscale ingress; manual deploy.
+actual-budget
+beszel
+home-assistant
+homepage
+homebox
+homebox-companion
+immich
+lab
+librespeed
+mealie
+openspeedtest
+paperless
+pihole
+scrutiny
+service-gateway
+speedtest-tracker
+upsnap
+uptime-kuma
+vaultwarden

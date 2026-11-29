@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Fail (and page ntfy) when the newest complete stamp is stale or remote is empty.
+# Topic is a credential — never log it. Complements OnFailure= of the backup job.
+set -euo pipefail
+
+BACKUP_ROOT="${BACKUP_ROOT:-/srv/data/homelab/backups/automated}"
+# Stamps written before #725 decision 1 moved new stamps to /srv/data still
+# count here until they age out, so the move cannot produce a false "no stamp".
+LEGACY_BACKUP_ROOT="${HL_LEGACY_BACKUP_ROOT:-/srv/homelab/backups/automated}"
+BACKUP_ENV="${BACKUP_ENV_FILE:-/srv/homelab/secrets/backup/backup.env}"
+NTFY_ENV="${NTFY_ENV:-/srv/homelab/secrets/uptime-kuma/ntfy.env}"
+MAX_AGE_HOURS="${HL_BACKUP_MAX_AGE_HOURS:-26}"
+MIN_REMOTE="${HL_BACKUP_MIN_REMOTE_STAMPS:-1}"
+
+is_stamp_name() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}$ ]]; }
+
+page() {
+  local reason="$1"
+  logger -t homelab-backup -- "ERROR: stamp freshness failed: $reason"
+  if [[ ! -r "$NTFY_ENV" ]]; then
+    logger -t homelab-backup -- "ERROR: freshness page skipped: missing ntfy env"
+    return 1
+  fi
+  # shellcheck disable=SC1090
+  source "$NTFY_ENV"
+  : "${NTFY_SERVER:?NTFY_SERVER required}"
+  : "${NTFY_TOPIC:?NTFY_TOPIC required}"
+  local url="${NTFY_SERVER%/}/${NTFY_TOPIC}"
+  if ! curl -fsS -o /dev/null \
+    -H "Title: homelab-backup stale" \
+    -H "Priority: high" \
+    -d "Core backup freshness failed: ${reason}. Check scripts/backup / journalctl -t homelab-backup." \
+    "$url" 2>/dev/null; then
+    logger -t homelab-backup -- "ERROR: ntfy freshness page failed (topic not logged)"
+    return 1
+  fi
+  logger -t homelab-backup -- "OK ntfy freshness page sent"
+  return 1
+}
+
+backup_roots() {
+  printf '%s\n' "$BACKUP_ROOT"
+  if [[ "$LEGACY_BACKUP_ROOT" != "$BACKUP_ROOT" && -d "$LEGACY_BACKUP_ROOT" ]]; then
+    printf '%s\n' "$LEGACY_BACKUP_ROOT"
+  fi
+}
+
+newest=""
+degraded_newest=""
+while IFS= read -r root; do
+  [[ -d "$root" ]] || continue
+  while IFS= read -r name; do
+    is_stamp_name "$name" || continue
+    if [[ -f "${root}/${name}/secrets.tar.age" ]]; then
+      if [[ -z "$newest" || "$name" > "$newest" ]]; then
+        newest="$name"
+      fi
+    else
+      if [[ -z "$degraded_newest" || "$name" > "$degraded_newest" ]]; then
+        degraded_newest="$name"
+      fi
+    fi
+  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+done < <(backup_roots)
+
+# A degraded stamp newer than the newest complete one means the latest run did
+# not produce a recovery archive; page instead of silently falling back to an
+# older complete stamp.
+if [[ -n "$degraded_newest" ]] && { [[ -z "$newest" ]] || [[ "$degraded_newest" > "$newest" ]]; }; then
+  page "newest stamp ${degraded_newest} is missing secrets.tar.age"
+  exit 1
+fi
+
+if [[ -z "$newest" ]]; then
+  page "no complete local stamp (secrets.tar.age missing)"
+  exit 1
+fi
+
+cutoff="$(date -d "${MAX_AGE_HOURS} hours ago" +%Y%m%d-%H%M%S)"
+if [[ "$newest" < "$cutoff" ]]; then
+  page "newest complete stamp ${newest} older than ${MAX_AGE_HOURS}h"
+  exit 1
+fi
+
+# Off-host replication is retired (KGBos/homelab-infra:docs/architecture/decisions/0006); check remote stamps only
+# when a run has explicitly opted back in.
+replicate_remote=0
+if [[ -r "$BACKUP_ENV" ]]; then
+  replicate_remote="$(
+    bash -c 'set -a; . "$1" >/dev/null 2>&1; printf "%s" "${REPLICATE_REMOTE:-0}"' \
+      _ "$BACKUP_ENV" 2>/dev/null || printf 0
+  )"
+fi
+
+if [[ "$replicate_remote" != 1 ]]; then
+  logger -t homelab-backup -- \
+    "OK stamp freshness newest=${newest} (off-host replication retired)"
+  exit 0
+fi
+
+[[ -r "$BACKUP_ENV" ]] || {
+  page "missing backup.env"
+  exit 1
+}
+
+remote_names="$(
+  # shellcheck disable=SC1090
+  source "$BACKUP_ENV"
+  ssh -i "$SSH_IDENTITY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+    -o ConnectTimeout=15 \
+    "${REMOTE_USER}@${REMOTE_HOST}" "ls -1 ${REMOTE_PATH} 2>/dev/null || true" \
+    | grep -E '^[0-9]{8}-[0-9]{6}$' | sort || true
+)"
+remote_count=0
+if [[ -n "$remote_names" ]]; then
+  remote_count="$(printf '%s\n' "$remote_names" | grep -c .)"
+fi
+
+if (( remote_count < MIN_REMOTE )); then
+  page "remote_stamp_count=${remote_count} (want >= ${MIN_REMOTE})"
+  exit 1
+fi
+
+logger -t homelab-backup -- \
+  "OK stamp freshness newest=${newest} remote_stamp_count=${remote_count}"
+exit 0

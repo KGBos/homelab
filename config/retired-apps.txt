@@ -1,0 +1,23 @@
+# Intentional desired-state retirements. One row per app:
+# app|retired_at|tombstone_path|state_disposition
+# Rows before 2026-11-29 point at tombstones in the KGBos/homelab-infra archive.
+# backups/homelab-backup.sh reads this file: a retired app whose state is still
+# on Core is skipped instead of failing the stamp.
+9router|2026-11-20|apps/9router/RETIREMENT.md|preserve recovery material; paused for resources; state preserved
+ai-routing|2026-10-01|apps/ai-routing/RETIREMENT.md|preserve recovery material; paused for resources; 9router active
+arcane|2026-08-23|apps/arcane/RETIREMENT.md|preserve recovery material; operator disposition pending
+clonarr|2026-08-31|apps/clonarr/RETIREMENT.md|preserve recovery material; operator disposition pending
+decypharr|2026-09-21|apps/decypharr/RETIREMENT.md|preserve recovery material; payload/disk disposition pending separate approval
+dograh|2026-10-01|apps/dograh/RETIREMENT.md|preserve recovery material; paused for resources; state preserved
+hermes-gateway|2026-11-24|apps/hermes-gateway/RETIREMENT.md|Core user unit retired; /home/leon/.hermes state and logs preserved; owner disposition pending
+jellyfin|2026-10-01|apps/jellyfin/RETIREMENT.md|preserve recovery material; paused for resources; STRM staging active
+livekit|2026-10-01|apps/livekit/RETIREMENT.md|preserve recovery material; paused for resources; state preserved
+open-webui|2026-10-01|apps/open-webui/RETIREMENT.md|preserve recovery material; paused for resources; state preserved
+openhands|2026-11-20|apps/openhands/RETIREMENT.md|preserve recovery material; paused for resources; state preserved
+paperclip|2026-11-20|apps/paperclip/RETIREMENT.md|preserve recovery material; paused for resources; state preserved
+servarr|2026-09-21|apps/servarr/RETIREMENT.md|preserve recovery material; payload/disk disposition pending separate approval
+stremio-server|2026-10-01|apps/stremio-server/RETIREMENT.md|preserve recovery material; paused for resources; state preserved
+torbox-media-center|2026-10-01|apps/torbox-media-center/RETIREMENT.md|appdata purged 2026-11-11; TorBox key revoked; leftover secret pending Core removal by Jack
+headroom|2026-11-28|apps/headroom/RETIREMENT.md|never deployed; no live state existed; repository contract preserved in Git history
+openlit|2026-11-28|apps/openlit/RETIREMENT.md|never worked; no traces collected; appdata and secret deleted 2026-11-28
+buzz|2026-11-28|apps/buzz/RETIREMENT.md|stopped; appdata and secret preserved pending delete decision

@@ -1,0 +1,78 @@
+# Owned Uptime Kuma monitor names. This file is the ownership contract for
+# seed-monitors.sh and the read-only stale-resource preview.
+# Do not scrape SQL for ownership. Names not listed are unmanaged.
+#
+# name|status
+# status: desired (seeded and expected active) or retired (we own the name;
+# seed deactivates it; stale preview may report it as STALE, never UNMANAGED).
+Actual Budget|desired
+Vaultwarden|desired
+Paperless|desired
+Stirling PDF|desired
+Homebox|desired
+Homebox Companion|desired
+Mealie|desired
+Home Assistant|desired
+Homepage|desired
+Beszel|desired
+Scrutiny|desired
+UpSnap|desired
+Immich|desired
+Photos|desired
+Pi-hole|desired
+qBittorrent|desired
+Uptime Kuma|desired
+Cockpit Core|desired
+Actual Budget (public)|desired
+Vaultwarden (public)|desired
+Paperless (public)|desired
+Stirling PDF (public)|desired
+Homebox (public)|desired
+Homebox Companion (public)|desired
+Mealie (public)|desired
+Home Assistant (public)|desired
+Homepage (public)|desired
+Beszel (public)|desired
+Immich (public)|desired
+Photos (public)|desired
+UpSnap (public)|desired
+Pi-hole (public)|desired
+Uptime Kuma (public)|desired
+qBittorrent (public)|desired
+ComfyUI Colossus|desired
+ComfyUI Mainframe|desired
+Host Nexus|desired
+Host Core|desired
+Host Mainframe|desired
+Host Colossus|desired
+Pi-hole DNS|desired
+Arcane|retired
+Arcane (public)|retired
+Decypharr|retired
+Decypharr (public)|retired
+Dograh UI|retired
+Dograh UI (public)|retired
+Dograh API|retired
+Dograh API (public)|retired
+LiveKit UI|retired
+LiveKit UI (public)|retired
+LiveKit SFU|retired
+LiveKit SFU (public)|retired
+Open WebUI|retired
+Open WebUI (public)|retired
+LiteLLM|retired
+LiteLLM (public)|retired
+Jellyfin|retired
+Jellyfin (public)|retired
+qBittorrent seeding|retired
+Host Monolith|retired
+Paperclip|retired
+OpenHands|retired
+Paperclip (public)|retired
+OpenHands (public)|retired
+9Router|retired
+9Router (public)|retired
+Headroom|retired
+Headroom (public)|retired
+Buzz Relay|retired
+Buzz Relay (public)|retired

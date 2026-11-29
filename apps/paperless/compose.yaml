@@ -1,0 +1,132 @@
+name: paperless
+
+services:
+  broker:
+    image: docker.io/valkey/valkey@sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11 # hl-track: 9-alpine
+    container_name: paperless-broker
+    restart: unless-stopped
+    volumes:
+      - /srv/homelab/appdata/paperless/redis:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  db:
+    image: docker.io/library/postgres@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722 # hl-track: 18
+    container_name: paperless-db
+    restart: unless-stopped
+    env_file:
+      - /srv/homelab/secrets/paperless/paperless.env
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+    volumes:
+      - /srv/homelab/appdata/paperless/postgres:/var/lib/postgresql
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperless -d paperless"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx@sha256:65a4cabf0169ea7fbd90ab7bb28ba3f8b5909613635acda1a03ad606f34b456b # hl-track: 3.0.5
+    container_name: paperless-web
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+      gotenberg:
+        condition: service_started
+      tika:
+        condition: service_started
+    env_file:
+      - /srv/homelab/secrets/paperless/paperless.env
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBHOST: db
+      PAPERLESS_DBENGINE: postgresql
+      PAPERLESS_DBNAME: paperless
+      PAPERLESS_DBUSER: paperless
+      PAPERLESS_URL: https://paperless.tailebc581.ts.net
+      PAPERLESS_TIME_ZONE: America/Los_Angeles
+      PAPERLESS_OCR_LANGUAGE: eng
+      PAPERLESS_TIKA_ENABLED: "1"
+      PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://gotenberg:3000
+      PAPERLESS_TIKA_ENDPOINT: http://tika:9998
+    ports:
+      - "127.0.0.1:8010:8000"
+    volumes:
+      - /srv/homelab/appdata/paperless/data:/usr/src/paperless/data
+      - /srv/homelab/appdata/paperless/media:/usr/src/paperless/media
+      - /srv/homelab/appdata/paperless/export:/usr/src/paperless/export
+      - /srv/homelab/appdata/paperless/consume:/usr/src/paperless/consume
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  gotenberg:
+    image: docker.io/gotenberg/gotenberg@sha256:67097317623a503ba2a6a7e9ae8db6929a1f7e1bbd88077bacf2d325fbdab923 # hl-track: 8.34
+    container_name: paperless-gotenberg
+    restart: unless-stopped
+    command:
+      - "gotenberg"
+      - "--chromium-disable-javascript=true"
+      - "--chromium-allow-list=file:///tmp/.*"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  tika:
+    image: docker.io/apache/tika@sha256:90b7fa1dc018434075fce9e1d9b88b1e3d0ea6979d0cf86e116c79a8073ae973 # hl-track: 3.3.1.0
+    container_name: paperless-tika
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

@@ -1,0 +1,30 @@
+# Dashboard group and Uptime Kuma intent for managed apps.
+# One row per named Tailscale Service app, or a service: none app that
+# still needs probing (host Serve). Apps with service: none stay off this
+# file and default to dashboard none / monitor none unless listed.
+#
+# dashboard: daily | ops | media | experiments | none
+# monitor:   none  | loopback | loopback, public | loopback, public, page
+#
+# app                    dashboard      monitor
+actual-budget            daily          loopback, public, page
+beszel                   ops            loopback, public, page
+home-assistant           daily          loopback, public, page
+homebox                  daily          loopback, public, page
+homebox-companion        daily          loopback, public
+homepage                 ops            loopback, public, page
+immich                   daily          loopback, public, page
+lab                      experiments    none
+librespeed               ops            none
+mealie                   daily          loopback, public, page
+openspeedtest            ops            none
+paperless                daily          loopback, public, page
+photos                   daily          loopback, public, page
+pihole                   ops            loopback, public, page
+qbittorrent              media          loopback, public, page
+scrutiny                 ops            loopback
+speedtest-tracker        ops            none
+stirling-pdf             daily          loopback, public
+upsnap                   ops            loopback, public, page
+uptime-kuma              ops            loopback, public, page
+vaultwarden              daily          loopback, public, page

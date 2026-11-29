@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Validate nginx configuration and gracefully reload running service-gateway.
+set -euo pipefail
+
+container_id="$(sudo -n docker ps -q --filter "name=^service-gateway$")"
+if [[ -n "$container_id" ]]; then
+  sudo -n docker exec service-gateway nginx -t
+  sudo -n docker exec service-gateway nginx -s reload
+fi

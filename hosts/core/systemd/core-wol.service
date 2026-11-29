@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable Wake-on-LAN on Core Ethernet
+Wants=network-online.target
+After=NetworkManager.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ethtool -s eth0 wol g
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+

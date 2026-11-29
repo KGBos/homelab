@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Scaffold a managed Compose app. Does not deploy, advertise, or seed monitors.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/ui.sh
+source "$ROOT/scripts/lib/ui.sh"
+# shellcheck source=lib/lock.sh
+source "$ROOT/scripts/lib/lock.sh"
+# shellcheck source=lib/core-apps.sh
+source "$ROOT/scripts/lib/core-apps.sh"
+
+MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+SURFACES_FILE="${HL_SURFACES_FILE:-$ROOT/config/surfaces.tsv}"
+APPS_DIR="${HL_APPS_DIR:-$ROOT/apps}"
+DRY_RUN=0
+APP=""
+SERVICE=""
+DASHBOARD="experiments"
+MONITOR="none"
+LISTEN="127.0.0.1:3999"
+
+# Same digest as lab / service-gateway; replace before a real deploy.
+STUB_IMAGE='docker.io/library/nginx@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752 # hl-track: alpine'
+
+usage() {
+  cat <<'EOF'
+Scaffold a managed homelab application (does not deploy).
+Usage: scripts/new [--dry-run] [--service <name>] [--dashboard <group>] [--monitor <list>] [--listen host:port] <app>
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --service)
+      [[ $# -ge 2 ]] || { echo "Missing value for --service" >&2; exit 2; }
+      SERVICE="$2"; shift 2 ;;
+    --dashboard)
+      [[ $# -ge 2 ]] || { echo "Missing value for --dashboard" >&2; exit 2; }
+      DASHBOARD="$2"; shift 2 ;;
+    --monitor)
+      [[ $# -ge 2 ]] || { echo "Missing value for --monitor" >&2; exit 2; }
+      MONITOR="$2"; shift 2 ;;
+    --listen)
+      [[ $# -ge 2 ]] || { echo "Missing value for --listen" >&2; exit 2; }
+      LISTEN="$2"; shift 2 ;;
+    -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *) [[ -z "$APP" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; APP="$1"; shift ;;
+  esac
+done
+
+[[ -n "$APP" ]] || { usage >&2; exit 2; }
+[[ "$APP" =~ ^[a-z][a-z0-9-]*$ ]] || {
+  echo "App name must be lowercase alphanumeric with hyphens: $APP" >&2
+  exit 2
+}
+case "$DASHBOARD" in
+  daily|ops|media|experiments|none) ;;
+  *) echo "dashboard must be daily, ops, media, experiments, or none" >&2; exit 2 ;;
+esac
+if [[ -z "$SERVICE" && ( "$DASHBOARD" != "experiments" || "$MONITOR" != "none" ) ]]; then
+  echo "--dashboard and --monitor require --service" >&2
+  exit 2
+fi
+
+PORT="${LISTEN##*:}"
+[[ "$LISTEN" == *:* && "$PORT" =~ ^[0-9]+$ ]] || {
+  echo "listen must be host:port, got '$LISTEN'" >&2
+  exit 2
+}
+
+if [[ -d "$APPS_DIR/$APP" ]]; then
+  echo "App directory already exists: $APPS_DIR/$APP" >&2
+  exit 2
+fi
+if hl_roster_has "$MANAGED_FILE" "$APP"; then
+  echo "App already listed in managed-apps.txt: $APP" >&2
+  exit 2
+fi
+
+if [[ -n "$SERVICE" ]]; then
+  [[ "$SERVICE" =~ ^[a-z][a-z0-9-]*$ ]] || {
+    echo "Service name must be lowercase alphanumeric with hyphens: $SERVICE" >&2
+    exit 2
+  }
+  surfaces_apps="$(awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$SURFACES_FILE")"
+  if grep -Fqx "$APP" <<<"$surfaces_apps"; then
+    echo "App already listed in surfaces.tsv: $APP" >&2
+    exit 2
+  fi
+fi
+
+APP_DIR="$APPS_DIR/$APP"
+CONTRACT_SERVICE="none"
+[[ -z "$SERVICE" ]] || CONTRACT_SERVICE="svc:$SERVICE"
+TODAY="$(date +%F)"
+
+write_app_md() {
+  cat <<EOF
+<!-- hl-contract
+service: $CONTRACT_SERVICE
+listen: $LISTEN
+data: none
+secrets: none
+backup: none
+verify: curl -fsS -o /dev/null -w '%{http_code}' http://$LISTEN/
+verified: $TODAY
+-->
+
+# $APP contract
+
+- Loopback listener: \`$LISTEN\`
+- Deployment: \`/srv/homelab/infra/apps/$APP\` (\`sudo scripts/deploy $APP\`)
+- Secrets: none.
+- Replace the stub nginx image and listen port before a real deploy.
+EOF
+}
+
+write_compose() {
+  cat <<EOF
+name: $APP
+
+services:
+  $APP:
+    image: $STUB_IMAGE
+    container_name: $APP
+    restart: unless-stopped
+    ports:
+      - "$LISTEN:80"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 60s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+EOF
+}
+
+insert_managed() {
+  local tmp
+  tmp="$(mktemp)"
+  awk -v app="$APP" '
+    BEGIN { done = 0 }
+    /^[[:space:]]*(#|$)/ { print; next }
+    !done && $0 > app { print app; done = 1 }
+    { print }
+    END { if (!done) print app }
+  ' "$MANAGED_FILE" >"$tmp"
+  mv "$tmp" "$MANAGED_FILE"
+}
+
+insert_surface() {
+  local tmp row
+  row="$(printf '%-24s %-14s %s' "$APP" "$DASHBOARD" "$MONITOR")"
+  tmp="$(mktemp)"
+  awk -v row="$row" -v app="$APP" '
+    BEGIN { done = 0 }
+    /^[[:space:]]*(#|$)/ { print; next }
+    !done {
+      split($0, fields)
+      if (fields[1] > app) { print row; done = 1 }
+    }
+    { print }
+    END { if (!done) print row }
+  ' "$SURFACES_FILE" >"$tmp"
+  mv "$tmp" "$SURFACES_FILE"
+}
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  printf '[dry-run] mkdir %s\n' "$APP_DIR"
+  printf '[dry-run] write %s/APP.md compose.yaml\n' "$APP_DIR"
+  printf '[dry-run] add %s to %s\n' "$APP" "$MANAGED_FILE"
+  if [[ -n "$SERVICE" ]]; then
+    printf '[dry-run] add %s %s %s to %s\n' "$APP" "$DASHBOARD" "$MONITOR" "$SURFACES_FILE"
+  fi
+  exit 0
+fi
+
+lock_rc=0
+hl_acquire_mutator_lock || lock_rc=$?
+if [[ "$lock_rc" -ne 0 ]]; then
+  hl_report_mutator_lock_failure "$lock_rc"
+  exit "$lock_rc"
+fi
+
+hl_ohai "Scaffolding ${APP}"
+mkdir -p "$APP_DIR"
+write_app_md >"$APP_DIR/APP.md"
+write_compose >"$APP_DIR/compose.yaml"
+# Deploy through scripts/deploy. Do not emit a per-app wrapper.
+insert_managed
+if [[ -n "$SERVICE" ]]; then
+  insert_surface
+fi
+
+hl_pretty_installed "$APP"
+echo "Next: set the image and listen port, then Homepage / Lab / Kuma until scripts/test passes."
+if [[ -n "$SERVICE" ]]; then
+  echo "Named service svc:$SERVICE is in surfaces.tsv ($DASHBOARD / $MONITOR)."
+else
+  echo "No Tailscale Service (service: none). Add --service when you want a surfaces.tsv row."
+fi

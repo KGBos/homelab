@@ -1,0 +1,29 @@
+name: actual-budget
+
+services:
+  actual_server:
+    image: docker.io/actualbudget/actual-server@sha256:24645e971da6bb1a1f953d6859e307a0b29be1e8b4130a35b3220c209b5b860c # hl-track: 26.10.0
+    container_name: actual-server
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:5006:5006"
+    environment:
+      ACTUAL_PORT: "5006"
+    volumes:
+      - /srv/homelab/appdata/actual-budget:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "node scripts/health-check.js"]
+      interval: 60s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

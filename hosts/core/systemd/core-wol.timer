@@ -1,0 +1,11 @@
+[Unit]
+Description=Rearm Core Wake-on-LAN after boot
+
+[Timer]
+OnBootSec=30s
+Unit=core-wol.service
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Compare repository Compose definitions with last successfully deployed snapshots.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/core-apps.sh
+source "$ROOT/scripts/lib/core-apps.sh"
+MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+RUNTIME_ROOT="$(hl_runtime_root)"
+APP="${1:-}"
+[[ $# -le 1 ]] || { echo "Usage: scripts/diff [app]" >&2; exit 2; }
+if [[ -n "$APP" ]]; then
+  hl_roster_has "$MANAGED_FILE" "$APP" || { echo "Unknown or unmanaged app: $APP" >&2; exit 2; }
+  apps=("$APP")
+else
+  mapfile -t apps < <(hl_roster_lines "$MANAGED_FILE")
+fi
+changed=0
+for app in "${apps[@]}"; do
+  current="$ROOT/apps/$app/compose.yaml"
+  deployed="$(hl_deployment_snapshot "$app" "$RUNTIME_ROOT")"
+  echo "==> $app"
+  if [[ ! -f "$deployed" ]]; then echo "No deployment snapshot recorded."; changed=1; continue; fi
+  if ! diff -u --label "deployed/$app/compose.yaml" --label "repo/$app/compose.yaml" "$deployed" "$current"; then changed=1; fi
+done
+exit "$changed"

@@ -1,0 +1,13 @@
+[Unit]
+Description=BTRFS Scrub on /srv/%I
+Documentation=man:btrfs-scrub(8)
+ConditionPathIsMountPoint=/srv/%I
+OnFailure=btrfs-scrub-failure@%i.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/btrfs scrub start -B /srv/%I
+ExecStartPost=/usr/bin/btrfs scrub status /srv/%I
+KillMode=mixed
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle

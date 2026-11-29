@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "services": {
+    "svc:lab": {
+      "advertised": true,
+      "endpoints": {
+        "tcp:443": "http://127.0.0.1:3090"
+      }
+    }
+  }
+}

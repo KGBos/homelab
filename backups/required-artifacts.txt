@@ -1,0 +1,53 @@
+# Contract-required stamp artifacts — the independent expectation
+#
+# verify-backup.sh reads this file from the repository and requires every path
+# listed here to exist (and be non-empty) in a complete stamp. It is
+# deliberately independent of the stamp's own MANIFEST.txt and SHA256SUMS:
+# those two files are written by the same backup run that produced the stamp, so
+# on their own they prove only that the stamp is internally consistent — a stamp
+# built wrong passes as long as it agrees with itself (issue #527). This list
+# lives in the repository, not in the stamp, and is what a stamp is measured
+# against.
+#
+# Every entry below is produced *unconditionally* by backups/homelab-backup.sh,
+# so a successful stamp always holds it no matter which apps are deployed:
+#
+#   MANIFEST.txt                       manifest() header
+#   SHA256SUMS                         the final checksum pass
+#   secrets.tar.age                    snapshot_secrets() (fails closed without it)
+#   immich-postgres.dump[.image]       dump_postgres immich (unconditional)
+#   paperless-postgres.dump[.image]    dump_postgres paperless (unconditional)
+#   qbittorrent-state.tar.gz           snapshot_qbittorrent() (fails closed)
+#   homelab-infra.bundle               snapshot_host_state() git bundle
+#   host-config/tailscale-serve.json   snapshot_host_state() Serve reference
+#
+# Deployment-conditional artifacts (per-app SQLite databases and appdata
+# archives) are intentionally NOT listed here: their presence depends on what is
+# installed, so verify-backup.sh keeps enforcing them through the manifest
+# policy check and the archive/database pairing rules. This file is the part of
+# the contract that holds for every complete stamp — and the part a stamp's own
+# manifest cannot satisfy.
+#
+# Format: one path per line, relative to the stamp directory. Blank lines and
+# lines whose first non-space character is '#' are ignored. Paths must stay
+# inside the stamp (no absolute paths, no '..').
+#
+# Every entry must be NON-EMPTY. verify-backup.sh tests `[[ -s … ]]`, so a
+# zero-byte artifact is treated as missing and fails the stamp: an empty file is
+# not a usable recovery artifact. This matters for
+# `host-config/tailscale-serve.json` — the host snapshot writes it from
+# `tailscale serve status --json`, which emits at least `{}`, so a successful
+# stamp holds a non-empty file. If that command ever exited 0 with empty output,
+# the backup would write a zero-byte file and the stamp would (correctly) fail
+# rather than pass silently.
+
+MANIFEST.txt
+SHA256SUMS
+secrets.tar.age
+immich-postgres.dump
+immich-postgres.dump.image
+paperless-postgres.dump
+paperless-postgres.dump.image
+qbittorrent-state.tar.gz
+homelab-infra.bundle
+host-config/tailscale-serve.json

@@ -1,0 +1,19 @@
+[Unit]
+Description=Pull remote homelab master onto Core when the worktree is clean
+After=network-online.target
+Wants=network-online.target
+OnFailure=homelab-backup-onfailure@%n.service
+
+[Service]
+Type=oneshot
+User=leon
+Group=leon
+Environment=HOME=/home/leon
+# Fast-forward only. Auto-deploy is a separate drop-in:
+# homelab-git-pull.auto-deploy.conf → /etc/systemd/system/homelab-git-pull.service.d/
+ExecStart=/srv/homelab/infra/hosts/core/systemd/homelab-git-pull
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/srv/homelab/infra

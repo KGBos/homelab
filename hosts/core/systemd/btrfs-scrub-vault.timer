@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly BTRFS Scrub Timer for /srv/vault (ProBox)
+
+[Timer]
+OnCalendar=*-*-01 04:00:00
+Persistent=true
+Unit=btrfs-scrub@vault.service
+
+[Install]
+WantedBy=timers.target

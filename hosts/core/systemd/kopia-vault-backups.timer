@@ -1,0 +1,16 @@
+[Unit]
+Description=Weekly Kopia snapshot of the Core vault backups source
+
+[Timer]
+# Staggered 12h apart from the other kopia-vault-<source>.timer units: each unit
+# walks its own tree over the same USB volume, and Core is memory-starved while a
+# walk runs (load ~8, kopia peak 2.6-5.7 GB on the old whole-vault job), so the
+# normal schedule serialises them without coupling their failures. Each source is
+# still weekly, inside the 192h window in config/kopia-vault-sources.tsv.
+OnCalendar=Wed 17:30
+Persistent=true
+RandomizedDelaySec=10m
+Unit=kopia-vault-snapshot@backups.service
+
+[Install]
+WantedBy=timers.target

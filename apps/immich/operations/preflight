@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Ensure the private shared ML bridge exists before Compose validates either
+# Immich project, and fail closed when the Vault storage tier is not mounted.
+# The network is external so neither project owns or removes it.
+# Storage-mount pattern (Layers 3-4): KGBos/homelab-infra:docs/architecture/STORAGE-MOUNT-DEPENDENCY-PATTERN.md
+set -euo pipefail
+
+DATA_MEDIA_DIR="${DATA_MEDIA_DIR:-/srv/vault/private/photos}"
+
+# Protect the root filesystem from unmounted spillover: refuse before any
+# directory, sentinel, or network operation when /srv/vault is not a mount.
+if ! findmnt -M /srv/vault >/dev/null 2>&1; then
+  echo "ERROR: /srv/vault is not mounted. Refusing to run immich preflight to protect root filesystem." >&2
+  exit 1
+fi
+
+# The live media tree must already exist on the mounted tier. Never bootstrap
+# an empty Immich library over a missing one: an empty /data starts a fresh
+# instance that would silently shadow the real library.
+if ! sudo -n test -d "$DATA_MEDIA_DIR"; then
+  echo "ERROR: $DATA_MEDIA_DIR is missing on the mounted tier; refusing to bootstrap an empty Immich library." >&2
+  exit 1
+fi
+
+# The tree must carry Immich's native library marker. This is the strongest
+# pre-start signal that the directory is the initialized live library, not an
+# existing-but-wiped tree that Immich would silently initialize as fresh.
+if ! sudo -n test -f "$DATA_MEDIA_DIR/encoded-video/.immich"; then
+  echo "ERROR: ${DATA_MEDIA_DIR}/encoded-video/.immich is missing; refusing to run (not an initialized Immich library)." >&2
+  exit 1
+fi
+
+# Ensure the read-only mount sentinel exists and is readable; the server
+# container refuses to start (and fails its healthcheck) without it.
+# Creation can be denied when this preflight runs inside the sandboxed
+# auto-deploy context (homelab-git-pull: ProtectSystem=strict with no write
+# access to /srv/vault), so fail with the operator's provisioning step
+# instead of a bare command error.
+SENTINEL_FILE="$DATA_MEDIA_DIR/.mount-ready"
+if ! sudo -n test -f "$SENTINEL_FILE"; then
+  if ! sudo -n touch "$SENTINEL_FILE" 2>/dev/null; then
+    echo "ERROR: cannot create the storage sentinel ${SENTINEL_FILE} (write denied in this context)." >&2
+    echo "Provision it once from an unrestricted operator shell by running this preflight directly, then retry:" >&2
+    echo "  bash /srv/homelab/infra/apps/immich/operations/preflight" >&2
+    exit 1
+  fi
+  sudo -n chmod 0444 "$SENTINEL_FILE"
+fi
+if ! sudo -n test -r "$SENTINEL_FILE"; then
+  echo "ERROR: Storage sentinel $SENTINEL_FILE is not readable." >&2
+  exit 1
+fi
+
+# Ensure shared Docker bridge network exists for machine learning.
+sudo -n docker network inspect immich-ml >/dev/null 2>&1 || sudo -n docker network create immich-ml

@@ -1,0 +1,26 @@
+[Unit]
+Description=Page ntfy when the newest complete paired Immich Kopia point is stale or incomplete
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/hosts/core/systemd/homelab-kopia-freshness
+# Bounded backstop (#769). This check is read-only and normally takes seconds, but
+# a repository read with no timeout of its own can hang forever: on 2026-11-22 the
+# run sat in `kopia snapshot list` for over a day, the oneshot stayed `activating`,
+# and the hourly timer could not start another instance - so freshness stopped
+# being reported while the expiry gate was already refusing. The helper also
+# bounds the read itself; this bound kills anything left (see TimeoutStopSec), and
+# stays below the 1h cadence so a hung run cannot pile up.
+TimeoutStartSec=30min
+TimeoutStopSec=60s
+Nice=10
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+CacheDirectory=kopia
+CacheDirectoryMode=0700

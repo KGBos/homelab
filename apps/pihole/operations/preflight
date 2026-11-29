@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Prepare Pi-hole appdata/secrets and confirm the Tailscale DNS bind address.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+APPDATA=/srv/homelab/appdata/pihole
+EXPECTED_TS_IP=100.109.188.40
+
+"$ROOT/apps/pihole/operations/provision-secrets"
+
+sudo -n install -d -o leon -g leon -m 0750 "$APPDATA"
+
+ts_ip="$(tailscale ip -4)"
+if [[ "$ts_ip" != "$EXPECTED_TS_IP" ]]; then
+  echo "pihole: Tailscale IPv4 is '$ts_ip', tailnet nameserver is $EXPECTED_TS_IP" >&2
+  echo "pihole: update APP.md and the Tailscale DNS nameserver together, then retry" >&2
+  exit 1
+fi
+
+if [[ -z "${HL_QUIET:-}" || -n "${HL_VERBOSE:-}" ]]; then
+  echo "pihole: appdata $APPDATA, tailnet nameserver $ts_ip, DNS published 0.0.0.0:53"
+fi

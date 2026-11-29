@@ -1,0 +1,44 @@
+[Unit]
+Description=Kopia snapshot of one Core vault source (%i)
+Wants=network-online.target
+# One instance per source in config/kopia-vault-sources.tsv, triggered by its own
+# kopia-vault-<source>.timer. Instances carry no dependency on each other on
+# purpose: one source failing must not stop the rest of the vault from getting a
+# recovery point, which is exactly what the single 14 TiB weekly run did when it
+# died at hour 21 (#654).
+#
+# The vault is a multi-disk USB Btrfs filesystem with `nofail` in /etc/fstab, and
+# the timers are Persistent=true, so a run missed while Core was down fires at the
+# next boot - inside the enclosure's 30-45 s staggered spin-up window.
+# RequiresMountsFor= gates and orders the run on srv-vault.mount, so a vault that
+# did not come up fails this unit (and pages via OnFailure) instead of snapshotting
+# the empty root-filesystem mount point (#554). The payload re-asserts the mount
+# and the source trees before it snapshots, so the guard does not depend on this
+# unit alone.
+After=network-online.target srv-vault.mount
+RequiresMountsFor=/srv/vault
+# JobTimeoutSec= is a systemd.unit(5) setting and belongs here, not in [Service].
+# It bounds the whole job (enqueued -> completed, so the wait for srv-vault.mount
+# is included): a wedged USB device whose mount(2) hangs cannot leave a source's
+# job queued forever and block later runs of that source. It is NOT the alert path
+# - systemd cancels a timed-out job without failing the unit or entering
+# "failed", so OnFailure below does not fire for it. The page for a source whose
+# point stops advancing comes from homelab-kopia-freshness, which watches the
+# per-source record the payload writes after a completed snapshot.
+JobTimeoutSec=18h
+# %i is the source, so each failed instance re-arms its own retry timer: 30
+# minutes later, up to three attempts, then homelab-kopia-freshness pages the
+# source that stopped advancing (#725 decision 4). Without this a missing
+# device meant no attempt for a week.
+OnFailure=homelab-backup-onfailure@%n.service
+OnFailure=kopia-vault-retry@%i.timer
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+# The snapshot itself stays unbounded: a first full pass over a source has no
+# recorded duration yet, and aborting a legitimate multi-hour run would be worse
+# than a late alert.
+TimeoutStartSec=infinity
+ExecStart=/srv/homelab/infra/backups/kopia-vault-snapshot.sh %i

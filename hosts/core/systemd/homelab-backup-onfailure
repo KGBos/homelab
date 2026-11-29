@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Page ntfy when a Core backup unit fails. Topic is a credential — never log it.
+# The template handler passes the failed unit as its instance argument.
+set -euo pipefail
+
+ENV_FILE="${NTFY_ENV:-/srv/homelab/secrets/uptime-kuma/ntfy.env}"
+failed_unit="${1:-${MONITOR_UNIT:-homelab-backup.service}}"
+title=""
+body=""
+# %n carries the full unit name, so a template-on-template instance arrives with
+# a trailing .service that the plain case labels never strip.
+unit_name="${failed_unit%.service}"
+[[ "$unit_name" == *.service ]] && unit_name="${unit_name%.service}"
+
+# Vault sources have their own retry owner: kopia-vault-retry@<source>.timer
+# re-runs the unit up to three times. Page only when that budget is spent, and
+# name the source, so a missing disk is one accurate page instead of four
+# mislabelled "small-state backup failed" ones (#731 review, finding 5).
+if [[ "$unit_name" == kopia-vault-snapshot@* ]]; then
+  source_name="${unit_name#kopia-vault-snapshot@}"
+  attempts=0
+  attempts_file="${HL_KOPIA_STATE_DIR:-/var/lib/kopia}/retry.${source_name}"
+  if [[ -r "$attempts_file" ]]; then
+    attempts="$(cat "$attempts_file" 2>/dev/null || printf 0)"
+  fi
+  [[ "$attempts" =~ ^[0-9]+$ ]] || attempts=0
+  if systemctl cat kopia-vault-retry@.timer >/dev/null 2>&1 && (( attempts < 3 )); then
+    logger -t homelab-backup -- "vault source ${source_name} failed; retry ${attempts}/3 pending, page suppressed"
+    exit 0
+  fi
+  title="vault snapshot ${source_name} failed"
+  body="Core vault source ${source_name} failed after ${attempts} retry attempt(s). journalctl -u kopia-vault-snapshot@${source_name}.service -n 50"
+fi
+
+if [[ -z "$title" ]]; then
+case "$unit_name" in
+  homelab-immich-backup)
+    title="homelab-immich-backup failed"
+    body="Core Immich media backup failed. journalctl -t homelab-immich-backup -n 50"
+    ;;
+  homelab-kopia-backup)
+    title="homelab-kopia-backup failed"
+    body="Core paired Immich Kopia backup failed. journalctl -u homelab-kopia-backup.service -n 50"
+    ;;
+  kopia-core-snapshot)
+    title="kopia-core-snapshot failed"
+    body="Core Kopia snapshot failed. journalctl -u kopia-core-snapshot.service -n 50"
+    ;;
+  kopia-immich-hourly)
+    title="kopia-immich-hourly failed"
+    body="Core paired Immich Kopia backup failed. journalctl -u kopia-immich-hourly.service -n 50"
+    ;;
+  homelab-git-pull)
+    title="homelab-git-pull failed"
+    body="Core git pull/deployment frozen or failed. journalctl -u homelab-git-pull.service -n 50"
+    ;;
+  *)
+    title="homelab-backup failed"
+    body="Core small-state backup failed. journalctl -t homelab-backup -n 50"
+    ;;
+esac
+fi
+
+[[ -r "$ENV_FILE" ]] || {
+  logger -t homelab-backup -- "ERROR: OnFailure page skipped: missing $ENV_FILE"
+  exit 1
+}
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+: "${NTFY_SERVER:?NTFY_SERVER required}"
+: "${NTFY_TOPIC:?NTFY_TOPIC required}"
+
+url="${NTFY_SERVER%/}/${NTFY_TOPIC}"
+if ! curl -fsS -o /dev/null \
+  -H "Title: ${title}" \
+  -H "Priority: high" \
+  -d "${body}" \
+  "$url" 2>/dev/null; then
+  logger -t homelab-backup -- "ERROR: ntfy OnFailure page failed (topic not logged)"
+  exit 1
+fi
+logger -t homelab-backup -- "OK ntfy OnFailure page sent (${failed_unit})"

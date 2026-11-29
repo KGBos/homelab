@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# Validate and deploy Compose applications locally on Core.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# This script runs as root (`sudo scripts/deploy`), but Core's checkout is owned by
+# the deploy user whose `homelab-git-pull` service runs as
+# that user. `git status` refreshes the index stat cache and therefore *writes*
+# .git/index; done as root it leaves the index root-owned, and the pull timer
+# then refuses the checkout ("checkout contains unowned/foreign files:
+# /srv/homelab/infra/.git/index") every five minutes until someone chowns it
+# back. This script only ever *reads* git state, so it must never take the
+# optional index lock.
+export GIT_OPTIONAL_LOCKS=0
+# shellcheck source=lib/ui.sh
+source "$ROOT/scripts/lib/ui.sh"
+# shellcheck source=lib/lock.sh
+source "$ROOT/scripts/lib/lock.sh"
+# shellcheck source=lib/deploy-record.sh
+source "$ROOT/scripts/lib/deploy-record.sh"
+# shellcheck source=lib/deployment-relevance.sh
+source "$ROOT/scripts/lib/deployment-relevance.sh"
+# shellcheck source=lib/core-apps.sh
+source "$ROOT/scripts/lib/core-apps.sh"
+
+MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+RUNTIME_ROOT="$(hl_runtime_root)"
+WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
+# HL_QUIET=1: brew-like quieter stages.
+QUIET="${HL_QUIET:-0}"
+DRY_RUN=0 NO_WAIT=0 ALLOW_DIRTY=0 ALL=0
+APPS=()
+
+usage() {
+  cat <<'EOF'
+Deploy a managed homelab application locally on Core.
+Usage: scripts/deploy [--dry-run] [--no-wait] [--allow-dirty] <app|--all|app...>
+Deploy takes no backup; the nightly backups are the recovery point. Run
+scripts/backup run by hand before a risky change.
+EOF
+}
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --no-wait) NO_WAIT=1; shift ;;
+    --allow-dirty) ALLOW_DIRTY=1; shift ;;
+    --all) ALL=1; shift ;;
+    -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *) APPS+=("$1"); shift ;;
+  esac
+done
+[[ "$ALL" -eq 1 && ${#APPS[@]} -gt 0 ]] && { echo "Use either --all or app names." >&2; exit 2; }
+[[ "$ALL" -eq 1 || ${#APPS[@]} -gt 0 ]] || { usage >&2; exit 2; }
+[[ -f "$MANAGED_FILE" ]] || { echo "Missing managed-app list: $MANAGED_FILE" >&2; exit 1; }
+
+# Dry-run validates and prints the plan without reserving the mutation lock.
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  lock_rc=0
+  hl_acquire_mutator_lock || lock_rc=$?
+  if [[ "$lock_rc" -ne 0 ]]; then
+    hl_report_mutator_lock_failure "$lock_rc"
+    exit "$lock_rc"
+  fi
+fi
+
+is_managed() { hl_roster_has "$MANAGED_FILE" "$1"; }
+managed_apps() { hl_roster_lines "$MANAGED_FILE"; }
+compose() { hl_compose "$ROOT" "$@"; }
+run() {
+  if [[ "$DRY_RUN" -eq 1 ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'; else "$@"; fi
+}
+
+# Mandatory-stage guard. deploy_one cannot rely on `set -e`: the --all path calls
+# it from `if ! deploy_one "$app"`, and that `!` disables errexit for the whole
+# function body, so an unchecked failure would fall through to the remaining
+# stages and still write success metadata (#433). Every mandatory stage runs
+# through this so the failure is named and the real exit code is propagated.
+required_stage() {
+  local app="$1" label="$2" rc=0
+  shift 2
+  "$@" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    hl_onoe "${app}: ${label} failed (exit ${rc})."
+  fi
+  return "$rc"
+}
+check_repo() {
+  git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null
+  local branch
+  branch="$(git -C "$ROOT" branch --show-current)"
+  [[ "$branch" == "master" ]] || hl_opoo "deploying from branch '$branch' (primary branch is master)"
+  if [[ "$ALLOW_DIRTY" -eq 0 && -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; then
+    hl_onoe "Refusing to deploy from a dirty repository; commit/stash changes or pass --allow-dirty."
+    return 1
+  fi
+}
+run_preflight_hook() {
+  local app="$1" hook="$ROOT/apps/$app/operations/preflight"
+  [[ -x "$hook" ]] || return 0
+  if [[ "$QUIET" -eq 0 ]]; then
+    hl_ohai "Preflight ${app}"
+  fi
+  run "$hook"
+}
+has_reload_hook() {
+  local app="$1" candidate
+  for candidate in "$ROOT/apps/$app/operations/reload" "$ROOT/apps/$app/reload.sh"; do
+    if [[ -x "$candidate" ]]; then return 0; fi
+  done
+  return 1
+}
+run_reload_hook() {
+  local app="$1" hook="" candidate
+  for candidate in "$ROOT/apps/$app/operations/reload" "$ROOT/apps/$app/reload.sh"; do
+    if [[ -x "$candidate" ]]; then hook="$candidate"; break; fi
+  done
+  if [[ -n "$hook" ]]; then
+    if [[ "$QUIET" -eq 0 ]]; then
+      hl_ohai "Reloading ${app}"
+    fi
+    run "$hook"
+  fi
+}
+# Compose call capped at $1 seconds, so a stalled Docker daemon cannot hold the
+# post-restart check past WAIT_TIMEOUT. timeout needs a process, hence bash -c.
+bounded_compose() {
+  local secs="$1"; shift
+  # shellcheck disable=SC2016 # expanded by the child bash, not here
+  timeout "$secs" bash -c 'source "$1/scripts/lib/core-apps.sh" && hl_compose "$@"' _ "$ROOT" "$@"
+}
+verify_post_restart_health() {
+  local app="$1" config_json ps_json rows statuses started=$SECONDS pending left
+  local status service state delay="${HL_HEALTH_POLL_SECONDS:-2}"
+  config_json="$(bounded_compose "$WAIT_TIMEOUT" "$app" config --format json)" || return $?
+  jq -e '.services | type == "object"' >/dev/null <<<"$config_json" || return $?
+  pending=""
+  while :; do
+    left=$(( WAIT_TIMEOUT - (SECONDS - started) ))
+    if (( left <= 0 )); then
+      echo "$app: post-restart health check timed out: ${pending:-no ready poll}" >&2
+      return 124
+    fi
+    ps_json="$(bounded_compose "$left" "$app" ps --all --format json)" || return $?
+    rows="$(jq -s 'flatten' <<<"$ps_json")" || return $?
+    # One-shots are services another service waits on with
+    # service_completed_successfully (e.g. buzz minio-init): they are ready only
+    # once exited 0, and still pending while running. restart "no" is Compose's
+    # default, so it cannot mark a one-shot.
+    statuses="$(jq -r --argjson ps "$rows" '
+      [.services[] | (.depends_on // {}) | if type == "object" then to_entries[] else empty end
+        | select(.value.condition == "service_completed_successfully") | .key] as $oneshot |
+      .services | to_entries[] as $svc | [$ps[] | select(.Service == $svc.key)] as $containers |
+      if ($containers | length) == 0 then "FAIL\t\($svc.key)\tno container"
+      else $containers[] as $c |
+        (($oneshot | index($svc.key)) != null) as $is_oneshot |
+        if ($c.State == "running" and ($is_oneshot | not) and (($c.Health // "") == "" or $c.Health == "healthy")) or
+           ($c.State == "exited" and $is_oneshot and $c.ExitCode == 0) then "OK"
+        elif $c.State == "exited" then "FAIL\t\($svc.key)\texited\($c.ExitCode | if . == 0 then "" else ", exit \(.)" end)"
+        elif $c.State == "dead" then "FAIL\t\($svc.key)\tdead"
+        else "WAIT\t\($svc.key)\t\($c.State // "unknown")\($c.Health | if . == "unhealthy" then ", unhealthy" else "" end)"
+        end
+      end' <<<"$config_json")" || return $?
+    pending=""
+    while IFS=$'\t' read -r status service state; do
+      if [[ "$status" == FAIL ]]; then
+        echo "$app: post-restart health check failed: $service ($state)" >&2
+        return 1
+      elif [[ "$status" == WAIT && " $pending " != *" $service "* ]]; then
+        pending="${pending:+$pending, }$service"
+      fi
+    done <<<"$statuses"
+    [[ -z "$pending" ]] && return 0
+    left=$(( WAIT_TIMEOUT - (SECONDS - started) ))
+    (( left > 0 )) && { timeout "$left" sleep "$delay" || true; }
+  done
+}
+write_metadata() {
+  local app="$1"
+  local app_dir="$ROOT/apps/$app" meta_dir
+  meta_dir="$(hl_deployments_dir "$RUNTIME_ROOT")"
+  local commit compose_sha timestamp images_json dirty tmp rc=0
+  commit="$(git -C "$ROOT" rev-parse HEAD)" || return $?
+  # The sha256 is the authoritative content pointer; when the tree is dirty
+  # (a deploy with --allow-dirty) HEAD alone would be
+  # misleading provenance, so record the dirtiness explicitly.
+  if [[ -n "$(git -C "$ROOT" status --porcelain -- "$app_dir")" ]]; then dirty=1; else dirty=0; fi
+  compose_sha="$(sha256sum "$app_dir/compose.yaml" | awk '{print $1}')" || return $?
+  timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  images_json="$(compose "$app" config --images | jq -Rsc 'split("\n") | map(select(length > 0))')" || return $?
+  # Dry-run prints the metadata-dir install and returns before publication, as
+  # before. Live publication is owned by hl_publish_deployment_record; a failed
+  # install must never leave a success record behind.
+  [[ "$DRY_RUN" -eq 0 ]] || {
+    run sudo -n install -d -m 0755 "$meta_dir/$app" || return $?
+    return 0
+  }
+  tmp="$(mktemp)"
+  jq -n --arg app "$app" --arg commit "$commit" --arg timestamp "$timestamp" --arg compose_sha256 "$compose_sha" --argjson images "$images_json" --argjson dirty "$dirty" '{app:$app,commit:$commit,deployed_at:$timestamp,compose_sha256:$compose_sha256,images:$images,working_tree_dirty:$dirty}' >"$tmp" || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    hl_publish_deployment_record "$app" "$tmp" "$app_dir/compose.yaml" "$meta_dir" || rc=$?
+  fi
+  rm -f "$tmp"
+  return "$rc"
+}
+deploy_one() {
+  local app="$1"
+  local app_dir="$ROOT/apps/$app"
+  local post_restart=0
+  is_managed "$app" || { hl_onoe "Refusing unmanaged app: $app"; return 2; }
+  [[ -f "$app_dir/compose.yaml" ]] || { hl_onoe "Missing $app_dir/compose.yaml"; return 1; }
+
+  local bind_changed=0
+  if hl_app_changed_since_deploy "$ROOT" "$app" "$(hl_deployment_record "$app" "$RUNTIME_ROOT")" --include-dirty; then
+    bind_changed=1
+  fi
+
+  hl_oh1 "Deploying ${app}"
+  # Preflight first so first-install secrets/env files exist before `compose config`.
+  # Each mandatory stage returns the real exit code on failure: nothing below it
+  # runs and no success metadata is written (#433).
+  required_stage "$app" "preflight hook" run_preflight_hook "$app" || return $?
+  if [[ "$QUIET" -eq 0 ]]; then
+    hl_ohai "Validating ${app}"
+  fi
+  required_stage "$app" "compose config validation" compose "$app" config --quiet || return $?
+  hl_ohai "Fetching ${app}"
+  required_stage "$app" "image pull" run compose "$app" pull || return $?
+  if [[ "$NO_WAIT" -eq 1 ]]; then
+    required_stage "$app" "compose up" run compose "$app" up -d || return $?
+  else
+    required_stage "$app" "compose up" run compose "$app" up -d --wait --wait-timeout "$WAIT_TIMEOUT" || return $?
+  fi
+
+  if has_reload_hook "$app"; then
+    required_stage "$app" "reload hook" run_reload_hook "$app" || return $?
+    post_restart=1
+  elif [[ "$bind_changed" -eq 1 ]]; then
+    if [[ "$QUIET" -eq 0 ]]; then
+      hl_ohai "Restarting ${app} (bind-mount configuration changed)"
+    fi
+    required_stage "$app" "container restart" run compose "$app" restart || return $?
+    post_restart=1
+  fi
+
+  if [[ "$post_restart" -eq 1 && "$NO_WAIT" -eq 0 ]]; then
+    # Reload/restart runs after the first health gate; read-only ps verification
+    # catches failures without starting a stopped or missing container.
+    required_stage "$app" "post-restart health check" run verify_post_restart_health "$app" || return $?
+  fi
+
+  if [[ "$DRY_RUN" -eq 0 && "$QUIET" -eq 0 ]]; then
+    # Propagated deliberately, and the same way in both paths: if the running
+    # project state cannot be read, the deployment is unconfirmed, so the
+    # metadata write below must not happen.
+    required_stage "$app" "compose ps" compose "$app" ps || return $?
+  fi
+  required_stage "$app" "deploy metadata write" write_metadata "$app" || return $?
+  hl_ohai "Summary"
+  hl_pretty_installed "$app"
+}
+
+deploy_batch() {
+  local app failed=0 failed_apps=""
+  # Per-app failure continues the batch.
+  for app in "$@"; do
+    if ! deploy_one "$app"; then
+      failed=1
+      failed_apps+=", $app"
+    fi
+  done
+  [[ -z "$failed_apps" ]] || hl_onoe "Failed apps:${failed_apps}"
+  return "$failed"
+}
+
+check_repo
+if [[ "$ALL" -eq 1 ]]; then
+  _batch_apps=()
+  while IFS= read -r app; do
+    [[ -n "$app" ]] && _batch_apps+=("$app")
+  done < <(managed_apps)
+  if [[ ${#_batch_apps[@]} -eq 0 ]]; then
+    exit 0
+  fi
+  deploy_batch "${_batch_apps[@]}"
+  exit $?
+fi
+if [[ ${#APPS[@]} -gt 1 ]]; then
+  deploy_batch "${APPS[@]}"
+  exit $?
+fi
+deploy_one "${APPS[0]}"

@@ -1,0 +1,48 @@
+name: pihole
+
+services:
+  pihole:
+    image: docker.io/pihole/pihole@sha256:5b9c8cf51de7d6d3f2240dbe72baf5f06e1fd39cb4d77a99fab4fa13e23bd1be # hl-track: latest
+    container_name: pihole
+    oom_score_adj: -500
+    shm_size: 256m
+    hostname: pihole
+    restart: unless-stopped
+    env_file:
+      - /srv/homelab/secrets/pihole/pihole.env
+    environment:
+      TZ: America/Los_Angeles
+      FTLCONF_dns_upstreams: "1.1.1.1;1.0.0.1;8.8.8.8;8.8.4.4"
+      FTLCONF_dns_rateLimit_count: "0"
+      FTLCONF_dns_rateLimit_interval: "0"
+      FTLCONF_dns_listeningMode: ALL
+      FTLCONF_dns_domainNeeded: "true"
+      FTLCONF_dns_revServers: "true,100.64.0.0/10,100.100.100.100,tailebc581.ts.net"
+      FTLCONF_misc_dnsmasq_lines: "server=/tailebc581.ts.net/100.100.100.100"
+      FTLCONF_misc_check_load: "false"
+      FTLCONF_ntp_ipv4_active: "false"
+      FTLCONF_ntp_ipv6_active: "false"
+      FTLCONF_ntp_sync_active: "false"
+      FTLCONF_dhcp_active: "false"
+    ports:
+      - "127.0.0.1:8089:80/tcp"
+      - "53:53/tcp"
+      - "53:53/udp"
+    dns:
+      - 1.1.1.1
+      - 1.0.0.1
+    volumes:
+      - /srv/homelab/appdata/pihole:/etc/pihole
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "dig +short +time=2 +tries=1 @127.0.0.1 pi.hole >/dev/null && dig +tcp +short +time=2 +tries=1 @127.0.0.1 pi.hole >/dev/null || exit 1"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

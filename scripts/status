@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Report repository, deployment metadata, Compose drift, and local health.
+# Health labels come from scripts/lib/container-health.sh. This command is
+# read-only and always exits 0 after a successful report: HEALTHY, STARTING,
+# UNHEALTHY, RESTARTING, STOPPED, or UNKNOWN do not change the exit code.
+# Exit 1 is a missing managed-app list; exit 2 is a usage error.
+set -euo pipefail
+SCRIPT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${HL_ROOT:-$(cd "$SCRIPT_ROOT/.." && pwd)}"
+# shellcheck source=lib/container-health.sh
+source "$SCRIPT_ROOT/lib/container-health.sh"
+# shellcheck source=lib/core-apps.sh
+source "$SCRIPT_ROOT/lib/core-apps.sh"
+MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+RUNTIME_ROOT="$(hl_runtime_root)"
+SHOW_PS=0 JSON=0 APP=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) echo "Usage: scripts/status [--json] [--ps] [app]"; exit 0 ;;
+    --ps) SHOW_PS=1; shift ;;
+    --json) JSON=1; shift ;;
+    -*) echo "Unknown option: $1" >&2; exit 2 ;;
+    *) [[ -z "$APP" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; APP="$1"; shift ;;
+  esac
+done
+managed_apps() { hl_roster_lines "$MANAGED_FILE"; }
+is_managed() { hl_roster_has "$MANAGED_FILE" "$1"; }
+compose() { hl_compose "$ROOT" "$@"; }
+[[ -f "$MANAGED_FILE" ]] || { echo "Missing managed-app list: $MANAGED_FILE" >&2; exit 1; }
+if [[ -n "$APP" ]]; then is_managed "$APP" || { echo "Unknown or unmanaged app: $APP" >&2; exit 2; }; apps=("$APP"); else mapfile -t apps < <(managed_apps); fi
+
+rows='[]'
+if [[ "$JSON" -eq 0 ]]; then printf '%-15s %-10s %-12s %-12s %s\n' APP GIT DEPLOYED CONFIG HEALTH; fi
+for app in "${apps[@]}"; do
+  compose_file="$ROOT/apps/$app/compose.yaml"; meta="$(hl_deployment_record "$app" "$RUNTIME_ROOT")"
+  git_sha="$(sha256sum "$compose_file" | awk '{print $1}')"
+  deployed_commit=""; deployed_sha=""; deployed_at=""
+  if [[ -f "$meta" ]] && jq -e . "$meta" >/dev/null 2>&1; then
+    deployed_commit="$(jq -r '.commit // ""' "$meta")"; deployed_sha="$(jq -r '.compose_sha256 // ""' "$meta")"; deployed_at="$(jq -r '.deployed_at // ""' "$meta")"
+  fi
+  if [[ -z "$deployed_sha" ]]; then config_state="UNRECORDED"; elif [[ "$git_sha" == "$deployed_sha" ]]; then config_state="MATCH"; else config_state="DRIFT"; fi
+  # HEALTH is runtime observation only. CONFIG (UNRECORDED/MATCH/DRIFT) is the
+  # #436 configuration view; EMPTY compose ps is presented as STOPPED here
+  # rather than NOT_DEPLOYED, which belongs to reconcile's deploy-record check.
+  health="$(hl_container_health_present "$(hl_container_health_from_docker "$app" "$ROOT")" 1)"
+  git_short="$(git -C "$ROOT" rev-parse --short HEAD)"; dep_short="${deployed_commit:0:12}"; [[ -n "$dep_short" ]] || dep_short="-"
+  if [[ "$JSON" -eq 1 ]]; then
+    row="$(jq -n --arg app "$app" --arg git_commit "$(git -C "$ROOT" rev-parse HEAD)" --arg deployed_commit "$deployed_commit" --arg deployed_at "$deployed_at" --arg config "$config_state" --arg health "$health" '{app:$app,git_commit:$git_commit,deployed_commit:$deployed_commit,deployed_at:$deployed_at,config:$config,health:$health}')"
+    rows="$(jq --argjson row "$row" '. + [$row]' <<<"$rows")"
+  else
+    printf '%-15s %-10s %-12s %-12s %s\n' "$app" "$git_short" "$dep_short" "$config_state" "$health"
+    if [[ "$SHOW_PS" -eq 1 ]]; then compose "$app" ps --format 'table {{.Name}}\t{{.Status}}' 2>/dev/null | sed 's/^/  /' || echo '  (compose ps unavailable)'; fi
+  fi
+done
+if [[ "$JSON" -eq 1 ]]; then jq -n --arg branch "$(git -C "$ROOT" branch --show-current)" --argjson dirty "$([[ -n "$(git -C "$ROOT" status --porcelain)" ]] && echo true || echo false)" --argjson apps "$rows" '{branch:$branch,dirty:$dirty,apps:$apps}'; fi

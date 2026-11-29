@@ -1,0 +1,180 @@
+---
+- Daily:
+    - Immich:
+        icon: immich.png
+        href: https://immich.tailebc581.ts.net
+        description: Photos
+        siteMonitor: http://127.0.0.1:2283/
+        widget:
+          type: immich
+          url: http://127.0.0.1:2283
+          key: "{{HOMEPAGE_FILE_IMMICH_KEY}}"
+          version: 2
+    - Photos:
+        icon: immich.png
+        href: https://photos.tailebc581.ts.net
+        description: Family & archive photos (Immich)
+        siteMonitor: http://127.0.0.1:2284/api/server/ping
+    - Actual Budget:
+        icon: actual-budget.png
+        href: https://actual-budget.tailebc581.ts.net
+        description: Personal budget
+        siteMonitor: http://127.0.0.1:5006/
+    - Vaultwarden:
+        icon: bitwarden.png
+        href: https://vaultwarden.tailebc581.ts.net
+        description: Password manager
+        siteMonitor: http://127.0.0.1:8222/alive
+    - Paperless:
+        icon: paperless-ngx.png
+        href: https://paperless.tailebc581.ts.net
+        description: Document archive
+        siteMonitor: http://127.0.0.1:8010/
+    - Stirling PDF:
+        icon: stirling-pdf.png
+        href: https://stirling-pdf.tailebc581.ts.net
+        description: Local PDF manipulation toolbox
+        siteMonitor: http://127.0.0.1:8088/
+    - Homebox:
+        icon: homebox.png
+        href: https://homebox.tailebc581.ts.net
+        description: Home inventory
+        siteMonitor: http://127.0.0.1:7745/api/v1/status
+    - Homebox Companion:
+        icon: homebox.png
+        href: https://homebox-companion.tailebc581.ts.net
+        description: AI photo cataloging for Homebox
+        siteMonitor: http://127.0.0.1:8001/api/version
+    - Mealie:
+        icon: mealie.png
+        href: https://mealie.tailebc581.ts.net
+        description: Family recipes and meal planning
+        siteMonitor: http://127.0.0.1:9925/api/app/about
+    - Home Assistant:
+        icon: home-assistant.png
+        href: https://home-assistant.tailebc581.ts.net
+        description: Home automation & IoT hub
+        siteMonitor: http://127.0.0.1:8123/
+
+- Ops:
+    - Beszel:
+        icon: beszel.png
+        href: https://beszel.tailebc581.ts.net
+        description: Host and container health
+        siteMonitor: http://127.0.0.1:8090/
+        widget:
+          type: beszel
+          url: http://127.0.0.1:8090
+          username: "{{HOMEPAGE_FILE_BESZEL_USER}}"
+          password: "{{HOMEPAGE_FILE_BESZEL_PASS}}"
+          version: 2
+    - Scrutiny:
+        icon: scrutiny.png
+        href: https://scrutiny.tailebc581.ts.net
+        description: Hard drive SMART health
+        siteMonitor: http://127.0.0.1:8084/
+    - Uptime Kuma:
+        icon: uptime-kuma.png
+        href: https://uptime-kuma.tailebc581.ts.net/status/homelab
+        description: Live pulse
+        siteMonitor: http://127.0.0.1:3002/
+        widget:
+          type: uptimekuma
+          url: http://127.0.0.1:3002
+          slug: homelab
+    - UpSnap:
+        icon: upsnap.png
+        href: https://upsnap.tailebc581.ts.net
+        description: Wake / sleep GPU hosts
+        siteMonitor: http://127.0.0.1:8095/
+    - Pi-hole:
+        icon: pi-hole.png
+        href: https://pihole.tailebc581.ts.net/admin
+        description: DNS ad blocking
+        siteMonitor: http://127.0.0.1:8089/admin/
+        widget:
+          type: pihole
+          url: http://127.0.0.1:8089
+          version: 6
+          key: "{{HOMEPAGE_FILE_PIHOLE_KEY}}"
+    - OpenSpeedTest:
+        icon: speedtest.png
+        href: https://openspeedtest.tailebc581.ts.net
+        description: In-memory network throughput
+        siteMonitor: http://127.0.0.1:3005/
+    - LibreSpeed:
+        icon: speedtest.png
+        href: https://librespeed.tailebc581.ts.net
+        description: HTML5 speed test
+        siteMonitor: http://127.0.0.1:3006/
+    - Speedtest Tracker:
+        icon: speedtest-tracker.png
+        href: https://speedtest-tracker.tailebc581.ts.net
+        description: Automated ISP performance graphs
+        siteMonitor: http://127.0.0.1:8082/
+    - Homepage:
+        icon: homepage.png
+        href: https://homepage.tailebc581.ts.net
+        description: This dashboard
+        siteMonitor: http://127.0.0.1:3003/
+
+- Experimental:
+    - Lab:
+        icon: mdi-flask-outline
+        href: https://lab.tailebc581.ts.net
+        description: Daily launchpad
+        siteMonitor: http://127.0.0.1:3090/
+
+- Media:
+    - qBittorrent:
+        icon: qbittorrent.png
+        href: https://qbittorrent.tailebc581.ts.net
+        description: IPTorrents seeding
+        siteMonitor: http://127.0.0.1:8180/
+
+- Workers:
+    - Ollama:
+        icon: ollama.png
+        href: https://ollama.tailebc581.ts.net
+        description: Shared Ollama (multi-host pilot paused)
+        siteMonitor: https://ollama.tailebc581.ts.net/
+    - Ollama Colossus:
+        icon: ollama.png
+        href: https://ollama-colossus.tailebc581.ts.net
+        description: Colossus Ollama
+        siteMonitor: https://ollama-colossus.tailebc581.ts.net/api/version
+    - Ollama Mainframe:
+        icon: ollama.png
+        href: https://ollama-mainframe.tailebc581.ts.net
+        description: Mainframe Ollama (GPU idle)
+        siteMonitor: https://ollama-mainframe.tailebc581.ts.net/api/version
+    - LM Studio Colossus:
+        icon: mdi-cube-outline
+        href: https://lmstudio-colossus.tailebc581.ts.net
+        description: Colossus LM Studio
+        siteMonitor: https://lmstudio-colossus.tailebc581.ts.net/v1/models
+    - LM Studio Mainframe:
+        icon: mdi-cube-outline
+        href: https://lmstudio-mainframe.tailebc581.ts.net
+        description: Mainframe LM Studio
+        siteMonitor: https://lmstudio-mainframe.tailebc581.ts.net/v1/models
+    - ComfyUI Colossus:
+        icon: comfyui.png
+        href: https://comfyui-colossus.tailebc581.ts.net
+        description: Image gen on Colossus
+        siteMonitor: https://comfyui-colossus.tailebc581.ts.net/system_stats
+    - ComfyUI Mainframe:
+        icon: comfyui.png
+        href: https://comfyui-mainframe.tailebc581.ts.net
+        description: Image gen on Mainframe
+        siteMonitor: https://comfyui-mainframe.tailebc581.ts.net/system_stats
+    - Speaches Colossus:
+        icon: sh-speaches
+        href: https://speaches-colossus.tailebc581.ts.net/docs
+        description: Speech-to-text on Colossus
+        siteMonitor: https://speaches-colossus.tailebc581.ts.net/health
+    - SwarmUI Mainframe:
+        icon: sh-swarmui
+        href: https://swarmui-mainframe.tailebc581.ts.net
+        description: SwarmUI on Mainframe
+        siteMonitor: https://swarmui-mainframe.tailebc581.ts.net/

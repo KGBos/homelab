@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly BTRFS Scrub Timer for /srv/data (Glyph)
+
+[Timer]
+OnCalendar=Sun *-*-* 02:00:00
+Persistent=true
+Unit=btrfs-scrub@data.service
+
+[Install]
+WantedBy=timers.target

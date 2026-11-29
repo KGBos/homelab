@@ -1,0 +1,25 @@
+name: librespeed
+
+services:
+  librespeed:
+    image: ghcr.io/librespeed/speedtest@sha256:431062ce955c5e9b3eda5034ab09cce3daff7608c3bcfacdf17f49fa6f5f8cf0 # hl-track: latest
+    container_name: librespeed
+    restart: unless-stopped
+    environment:
+      - TITLE=LibreSpeed Core
+      - TZ=America/Los_Angeles
+    ports:
+      - "127.0.0.1:3006:8080"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 60s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

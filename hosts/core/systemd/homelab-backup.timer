@@ -1,0 +1,26 @@
+[Unit]
+Description=Daily Core homelab small-state backup
+
+[Timer]
+# Timing (#531): moved from 03:15 to 07:45 (+ jitter <=600s -> 07:45-07:55) so the
+# run cannot fall inside any long backup window that takes the shared backup
+# lock. It clears:
+#   - homelab-kopia-backup.timer: 02:00 + jitter <=600s, bounded by its own
+#     TimeoutStartSec=30min -> done by 02:40 at the very latest (it used to hold
+#     the shared lock until ~03:41 on full-verification nights, which is what
+#     refused this job);
+#   - kopia-core-snapshot.timer: 00:00 and 12:00;
+#   - kopia-vault-weekly.timer: Sun 05:30;
+# homelab-kopia-verify-full.timer (Sat 03:30, TimeoutStartSec=8h -> can run until
+# 11:30, #771) may overlap this run on Saturdays by design: the full verify takes
+# no shared backup lock and runs at Nice=10, so it cannot refuse or skip this job.
+# The stamp cadence is unchanged at 24h, so the 26h freshness threshold keeps its
+# margin: with the 10 min jitter the previous stamp is at most ~24h10m old when
+# the next run starts, comfortably under 26h.
+OnCalendar=*-*-* 07:45:00
+Persistent=true
+RandomizedDelaySec=600
+Unit=homelab-backup.service
+
+[Install]
+WantedBy=timers.target

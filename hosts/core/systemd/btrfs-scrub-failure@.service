@@ -1,0 +1,13 @@
+[Unit]
+Description=BTRFS Scrub Failure Alert for /srv/%I
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/smartd-notify.sh
+Environment=SMARTD_DEVICE=/srv/%I
+Environment=SMARTD_FAILTYPE=BTRFS_Scrub_Error
+# The value must stay quoted. Unquoted, systemd splits it on whitespace, keeps
+# SMARTD_MESSAGE=CRITICAL: and discards the rest as invalid assignments, so the
+# page this handler sends is the single word "CRITICAL:". Hosts found with that
+# form on 2026-10-21; scripts/tests/systemd-units.sh now rejects it.
+Environment="SMARTD_MESSAGE=CRITICAL: BTRFS scrub detected checksum or I/O errors on /srv/%I! Run 'sudo btrfs scrub status /srv/%I' to inspect."

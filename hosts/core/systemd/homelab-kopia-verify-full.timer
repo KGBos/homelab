@@ -1,0 +1,21 @@
+[Unit]
+Description=Weekly Core Immich paired Kopia full repository verification
+
+[Timer]
+# Timing (#531): Saturday 03:30 with no jitter, so the run is bounded at
+# 03:30 + TimeoutStartSec=8h = 11:30 (the 8h bound is explained in the unit file:
+# the 4h bound was too tight for the IOPS-bound repository after it grew, #769).
+# That clears the nightly paired Kopia job
+# (02:00 + jitter <=600s, bounded by its own TimeoutStartSec=30min -> done by
+# 02:40 at the very latest), the 12-hourly kopia-core-snapshot.timer
+# (00:00/12:00) and the Sunday kopia-vault-weekly.timer (Sun 05:30). Saturday is
+# chosen over Sunday so it does not overlap the weekly vault snapshot at all.
+# It may overlap the small-state backup (homelab-backup.timer, 07:45 + jitter
+# <=600s -> 07:45-07:55) by design: this unit takes no shared backup lock and
+# runs at Nice=10, so it cannot refuse or skip that job.
+OnCalendar=Sat 03:30
+Persistent=true
+Unit=homelab-kopia-verify-full.service
+
+[Install]
+WantedBy=timers.target

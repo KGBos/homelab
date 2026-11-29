@@ -1,0 +1,18 @@
+# Operator-managed host capabilities (one Debian package per line).
+age
+cockpit
+cifs-utils
+docker-ce
+docker-compose-plugin
+ethtool
+git
+jq
+postgresql-client
+rsync
+samba
+sqlite3
+tailscale
+ufw
+
+# Docker and Tailscale come from their vendor repositories. This file is an
+# inventory, not a directly consumable apt requirements file.

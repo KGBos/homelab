@@ -1,0 +1,38 @@
+name: homepage
+
+services:
+  homepage:
+    image: ghcr.io/gethomepage/homepage@sha256:643bd0be730d40f69d58028a55d1a896739333e8815786df42bc97f109ecbe61 # hl-track: latest
+    container_name: homepage
+    restart: unless-stopped
+    # Host network so siteMonitor probes can reach other Core loopback listeners
+    # (and MagicDNS) the same way Uptime Kuma does.
+    network_mode: host
+    environment:
+      TZ: America/Los_Angeles
+      PORT: "3003"
+      HOSTNAME: "127.0.0.1"
+      HOMEPAGE_ALLOWED_HOSTS: homepage.tailebc581.ts.net,127.0.0.1,localhost
+      PUID: "1000"
+      PGID: "1000"
+      LOG_TARGETS: stdout
+      HOMEPAGE_FILE_IMMICH_KEY: /run/secrets/homepage/immich_api_key
+      HOMEPAGE_FILE_BESZEL_USER: /run/secrets/homepage/beszel_username
+      HOMEPAGE_FILE_BESZEL_PASS: /run/secrets/homepage/beszel_password
+      HOMEPAGE_FILE_PIHOLE_KEY: /run/secrets/homepage/pihole_api_key
+    volumes:
+      - /srv/homelab/appdata/homepage:/app/config
+      - /srv/homelab/secrets/homepage:/run/secrets/homepage:ro
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3003/ || exit 1"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

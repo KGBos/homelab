@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Restart homepage container if running so updated YAML configuration is loaded.
+set -euo pipefail
+
+container_id="$(sudo -n docker ps -q --filter "name=^homepage$")"
+if [[ -n "$container_id" ]]; then
+  sudo -n docker restart homepage >/dev/null
+fi

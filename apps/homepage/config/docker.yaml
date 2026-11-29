@@ -1,0 +1,3 @@
+---
+# Intentionally empty. Homepage does not mount the Docker socket.
+# Add a GET-only socket proxy host here later if container stats are needed.

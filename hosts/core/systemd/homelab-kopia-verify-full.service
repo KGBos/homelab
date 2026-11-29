@@ -1,0 +1,44 @@
+[Unit]
+Description=Core Immich paired Kopia full repository verification
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+RequiresMountsFor=/var/lib/kopia /var/cache/kopia
+OnFailure=homelab-backup-onfailure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/backups/homelab-kopia-verify-full.sh
+# A full verification reads the whole repository, so it is materially longer than
+# the nightly 1%-sampled verify. The measured pass (2026-10-18, inside the
+# then-nightly job) ran 02:03:38 -> 03:41:16 = 97m38s and read 34,588 files /
+# 16.6 GB of 60,439 objects (~2.8 MB/s effective). The Nexus repository is
+# IOPS-bound rather than bandwidth-bound: the 2026-10-17 restore recorded in
+# backups/DRILLS.md stopped at 4.4 GB / 24,513 files of the 16.6 GB tree because
+# throughput was ~1.5 MB/s, which extrapolates the same 16.6 GB tree to ~3.07 h.
+# The 4h bound chosen from those numbers was too tight: the 2026-11-21 run was
+# killed at 4h, wrote no record, and stalled expiry for the whole week (#769).
+# The repository also keeps growing, so the bound must not be a restatement of a
+# single historical pass. 8h is now the bound: ~2.6x the IOPS-bound extrapolation
+# and ~5x the measured pass, and still under half a day so a hung read cannot run
+# into the next weekly slot. Too tight a bound is worse than too loose: a SIGTERM
+# writes no record, so the expiry gate keeps refusing, retention stalls, and this
+# unit pages weekly (safe, but expensive and noisy). This unit does NOT take the
+# shared backup lock, so however long it runs it cannot skip the nightly
+# small-state backup (#531).
+TimeoutStartSec=8h
+Nice=10
+IOSchedulingClass=best-effort
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+StateDirectory=kopia
+StateDirectoryMode=0700
+CacheDirectory=kopia
+CacheDirectoryMode=0700
+ReadWritePaths=/var/lib/kopia /var/cache/kopia
+
+[Install]
+WantedBy=multi-user.target

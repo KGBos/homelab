@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Core small-state backup stamp freshness every 6 hours
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+Persistent=true
+Unit=homelab-backup-freshness.service
+
+[Install]
+WantedBy=timers.target

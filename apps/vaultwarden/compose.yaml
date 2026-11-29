@@ -1,0 +1,35 @@
+name: vaultwarden
+
+services:
+  vaultwarden:
+    image: docker.io/vaultwarden/server@sha256:ebdfe70701c60ac0c28c697e787cea767d7972940b786037b29fe0d507f821e8 # hl-track: 1.37.1
+    container_name: vaultwarden
+    oom_score_adj: -500
+    restart: unless-stopped
+    env_file:
+      - /srv/homelab/secrets/vaultwarden/vaultwarden.env
+    environment:
+      DOMAIN: "https://vaultwarden.tailebc581.ts.net"
+      SIGNUPS_ALLOWED: "true"
+      INVITATIONS_ALLOWED: "true"
+      SHOW_PASSWORD_HINT: "false"
+      TZ: America/Los_Angeles
+    ports:
+      - "127.0.0.1:8222:80"
+    volumes:
+      - /srv/homelab/appdata/vaultwarden:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "-fSs", "http://127.0.0.1:80/alive"]
+      interval: 60s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

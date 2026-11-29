@@ -1,0 +1,20 @@
+[Unit]
+Description=Core homelab small-state backup
+After=network-online.target tailscaled.service docker.service srv-data.mount
+Wants=network-online.target
+Requires=docker.service
+# /srv/data is its own Btrfs filesystem. Without this gate a missing data disk
+# writes the stamp on the boot SSD under the mount point, where it is hidden
+# when the disk returns and can repeat the 2026-11-12 outage (#725).
+RequiresMountsFor=/srv/data
+OnFailure=homelab-backup-onfailure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/backups/homelab-backup.sh
+Nice=10
+IOSchedulingClass=best-effort
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

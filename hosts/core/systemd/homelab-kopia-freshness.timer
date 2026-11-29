@@ -1,0 +1,11 @@
+[Unit]
+Description=Check paired Immich Kopia freshness every hour
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=1h
+Persistent=true
+Unit=homelab-kopia-freshness.service
+
+[Install]
+WantedBy=timers.target

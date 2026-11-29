@@ -1,0 +1,53 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "custom.regex"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Digest-pin Compose images using # hl-track tags; # hl-skip lines are unmatched",
+      "managerFilePatterns": [
+        "/(^|/)compose\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "image:\\s+(?<depName>[^\\s@]+)@(?<currentDigest>sha256:[0-9a-f]+)\\s+#\\s+hl-track:\\s+(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker",
+      "autoReplaceStringTemplate": "image: {{{depName}}}@{{{newDigest}}} # hl-track: {{{currentValue}}}"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "pinDigests": true,
+      "groupName": "docker image updates",
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "matchPackagePatterns": [
+        "*"
+      ],
+      "semanticCommitType": "chore"
+    }
+  ]
+}

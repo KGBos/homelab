@@ -1,0 +1,30 @@
+---
+title: Homelab
+description: Widget dashboard for Core apps. Daily launchpad is Lab.
+startUrl: https://homepage.tailebc581.ts.net
+headerStyle: clean
+statusStyle: dot
+target: _self
+hideVersion: true
+disableUpdateCheck: true
+disableIndexing: true
+quicklaunch:
+  searchDescriptions: true
+  hideInternetSearch: true
+  provider: duckduckgo
+layout:
+  Daily:
+    style: row
+    columns: 4
+  Ops:
+    style: row
+    columns: 5
+  Media:
+    style: row
+    columns: 4
+  Experimental:
+    style: row
+    columns: 2
+  Workers:
+    style: row
+    columns: 3

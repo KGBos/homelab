@@ -1,0 +1,49 @@
+[Unit]
+Description=Core Immich paired media and PostgreSQL Kopia backup
+After=network-online.target tailscaled.service docker.service
+Wants=network-online.target tailscaled.service
+RequiresMountsFor=/srv/vault/private/photos /var/lib/kopia /var/cache/kopia
+OnFailure=homelab-backup-onfailure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/backups/homelab-kopia-backup.sh
+# Retention: a per-source policy is defined for both paired sources (latest 10
+# / hourly 48 inert at nightly cadence / daily 30 / weekly 12 / monthly 24 /
+# annual 3). Expiry is destructive, so the payload first asserts that effective
+# keep-latest floor and requires a recent FULL verification
+# (--verify-files-percent=100) to be on record. The pass itself is performed
+# weekly by homelab-kopia-verify-full.service, not here (#531).
+Environment=KOPIA_ENABLE_EXPIRY=1
+# Bound on the run. The full repository verification
+# (--verify-files-percent=100) no longer runs here (#531): it moved to
+# homelab-kopia-verify-full.service, because this job holds the shared lock
+# /run/homelab-backup.lock for its whole duration and a ~98 min full pass made it
+# hold that lock long enough to refuse the 03:15 small-state backup. What remains
+# is the quiesced pair creation, the PostgreSQL dump, a 1%-sampled verify and
+# expiry. There is no in-repo measurement of the post-decoupling duration: the
+# ~7 min baseline is a residual derived by subtracting the full pass from the
+# 97m38s 2026-10-18 run, not a measurement, and the real duration should be
+# recorded on first deploy. 30min leaves ~4x headroom over that residual and is
+# deliberately well below the measured 97m38s full pass (2026-10-18, 02:03:38 ->
+# 03:41:16), so this unit can never hold the shared lock for the verification's
+# duration even if it stalls. A SIGTERM still exits through cleanup() (Immich
+# resumed, no expiry).
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=best-effort
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+StateDirectory=kopia
+StateDirectoryMode=0700
+CacheDirectory=kopia
+CacheDirectoryMode=0700
+ReadOnlyPaths=/srv/vault/private/photos
+ReadWritePaths=/run /var/lib/kopia /var/cache/kopia
+
+[Install]
+WantedBy=multi-user.target

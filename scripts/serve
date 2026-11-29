@@ -1,0 +1,541 @@
+#!/usr/bin/env bash
+# Tailscale Service tooling for Core.
+#   status  Report service states for the Core inventory (services.tsv).
+#   define  Create/update a tailnet Service via the VIP Services API.
+# States match AGENTS.md: UNDEFINED, DEFINED_ZERO_HOSTS, BACKEND_DOWN,
+# PENDING_APPROVAL, ONLINE, UNREACHABLE.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/lock.sh
+source "$ROOT/scripts/lib/lock.sh"
+TSV="${HL_SERVICES_TSV:-$ROOT/hosts/core/tailscale/services.tsv}"
+JSON=0
+DRY_RUN=0
+ACTION=""
+NAME=""
+
+acquire_mutator_lock() {
+  local rc=0
+  hl_acquire_mutator_lock || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    hl_report_mutator_lock_failure "$rc"
+    return "$rc"
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/serve status [--json] [name]
+       scripts/serve define [--dry-run] [--json] <name>
+       scripts/serve apply [--dry-run] [--json] [name]
+       scripts/serve drain [--dry-run] <name>
+       scripts/serve off [--dry-run] <name>
+
+status
+Compare hosts/core/tailscale/services.tsv to live Tailscale CapMap, local
+Serve config, loopback backend health, and HTTPS reachability.
+
+States (AGENTS.md):
+  UNDEFINED          no Self.CapMap["services/<name>"]
+  DEFINED_ZERO_HOSTS this host is not registered in service-host
+  PENDING_APPROVAL   local Serve advertises svc:<name> but service-host lacks it
+  BACKEND_DOWN       registered but loopback backend is unhealthy
+  ONLINE             registered, backend up, HTTPS responds
+  UNREACHABLE        registered and backend up, but HTTPS/DNS/TLS fails
+
+define
+PUT svc:<name> to the tailnet VIP Services API with ports ["tcp:443"] and
+tags tag:homelab-service + tag:app, using TAILSCALE_API_KEY from
+/srv/homelab/secrets/tailscale/api.env. PUT is an idempotent create/update;
+it never advertises, approves, or touches local Serve config. Verify the
+result with `serve status` afterwards.
+
+apply
+Ensure the service is defined via the VIP Services API and advertised via
+local Tailscale Serve with its backend from services.tsv. It refuses to
+retarget an advertised service because that requires an explicit coordinated
+drain, application verification, and rollback plan.
+
+drain
+Gracefully stop new connections to one named Service host while allowing
+existing connections to finish (tailscale serve drain svc:<name>).
+
+off
+Turn off host advertisement for a single service (tailscale serve --service=svc:<name> off).
+Service-scoped; never removes unrelated endpoints.
+
+Environment overrides (tests/offline use only):
+  HL_SERVICES_TSV    services inventory path
+  HL_TS_API_ENV      API credentials env file (default /srv/homelab/secrets/tailscale/api.env)
+  HL_TS_API_BASE     API base URL (default https://api.tailscale.com/api/v2)
+  HL_MOCK_TAILSCALE_SERVE  mock file path to record tailscale serve invocations
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --json) JSON=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    status) [[ -z "$ACTION" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; ACTION=status; shift ;;
+    define) [[ -z "$ACTION" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; ACTION=define; shift ;;
+    apply)  [[ -z "$ACTION" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; ACTION=apply; shift ;;
+    drain)  [[ -z "$ACTION" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; ACTION=drain; shift ;;
+    off)    [[ -z "$ACTION" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; ACTION=off; shift ;;
+    -*) echo "Unknown option: $1" >&2; exit 2 ;;
+    *)
+      if [[ -z "$ACTION" ]]; then
+        ACTION=status
+      fi
+      if [[ -n "$NAME" ]]; then
+        echo "Unexpected argument: $1" >&2
+        exit 2
+      fi
+      NAME="$1"
+      shift
+      ;;
+  esac
+done
+
+svc_define() {
+  local name="$1"
+  if ! [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+    echo "Invalid service name '$name': use one lowercase DNS label ([a-z0-9-])" >&2
+    return 2
+  fi
+  local svc="svc:$name"
+  local api_base="${HL_TS_API_BASE:-https://api.tailscale.com/api/v2}"
+  local env_file="${HL_TS_API_ENV:-/srv/homelab/secrets/tailscale/api.env}"
+  local url="$api_base/tailnet/-/vip-services/$svc"
+  local payload
+  payload="$(jq -nc --arg name "$svc" \
+    '{name: $name, ports: ["tcp:443"], tags: ["tag:homelab-service", "tag:app"], addrs: []}')"
+
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    if [[ "$JSON" -eq 1 ]]; then
+      jq -n --arg url "$url" --argjson payload "$payload" \
+        '{dry_run: true, method: "PUT", api_url: $url, payload: $payload}'
+    else
+      printf 'PUT %s\n%s\n' "$url" "$payload"
+    fi
+    return 0
+  fi
+
+  if [[ ! -r "$env_file" ]]; then
+    echo "Missing/unreadable API credentials: $env_file" >&2
+    echo "Run on Core (sudo if the secrets dir denies reads) or set HL_TS_API_ENV." >&2
+    return 1
+  fi
+  if ! grep -q '^TAILSCALE_API_KEY=' "$env_file"; then
+    echo "TAILSCALE_API_KEY not set in $env_file" >&2
+    return 1
+  fi
+
+  local tmp_body tmp_code tmp_cfg code rc=0 key
+  tmp_body="$(mktemp)"
+  tmp_code="$(mktemp)"
+  tmp_cfg="$(mktemp)"
+  chmod 600 "$tmp_cfg"
+  trap 'rm -f "$tmp_body" "$tmp_code" "$tmp_cfg"' RETURN
+  
+  # Source credentials and validate that the key is non-empty
+  set -a
+  # shellcheck disable=SC1090
+  . "$env_file"
+  set +a
+  if [[ -z "${TAILSCALE_API_KEY:-}" ]]; then
+    echo "TAILSCALE_API_KEY is empty in $env_file" >&2
+    return 1
+  fi
+  key="$TAILSCALE_API_KEY"
+
+  acquire_mutator_lock || return $?
+  
+  (
+    set -a
+    TAILSCALE_API_KEY="$key"
+    set +a
+    printf 'user=%s:\n' "$TAILSCALE_API_KEY" >"$tmp_cfg"
+    exec curl -sS --max-time 20 -X PUT -H 'Content-Type: application/json' \
+      -K "$tmp_cfg" -o "$tmp_body" -w '%{http_code}' \
+      -d "$payload" "$url"
+  ) >"$tmp_code" 2>&1 || rc=$?
+  code="$(<"$tmp_code")"
+  if [[ "$rc" -ne 0 ]]; then
+    echo "Tailscale API request failed for $svc (curl rc=$rc)" >&2
+    return 1
+  fi
+  if [[ ! "$code" =~ ^2[0-9][0-9]$ ]]; then
+    echo "Tailscale API returned HTTP ${code:-none} for $svc" >&2
+    [[ -s "$tmp_body" ]] && sed -n '1,5p' "$tmp_body" >&2
+    return 1
+  fi
+
+  if [[ "$JSON" -eq 1 ]]; then
+    jq -n --arg svc "$svc" --arg url "$url" --argjson code "$code" \
+      --slurpfile response "$tmp_body" \
+      '{svc: $svc, api_url: $url, http_code: $code, response: $response[0]}'
+  else
+    jq -r --arg svc "$svc" --arg code "$code" '
+      "Defined \(.name) via VIP Services API (HTTP \($code)).",
+      "ports: \(.ports | join(", "))  tags: \(.tags | join(", "))",
+      "",
+      "Next: advertise on Core with tailscale serve --service=\($svc) --https=443 http://127.0.0.1:<port>,",
+      "then verify end-to-end with serve status — definition alone is not advertisement or approval."
+    ' "$tmp_body"
+  fi
+}
+
+if [[ "$ACTION" == "define" ]]; then
+  [[ -n "$NAME" ]] || { echo "Usage: scripts/serve define [--dry-run] [--json] <name>" >&2; exit 2; }
+  svc_define "$NAME"
+  exit $?
+fi
+
+run_ts_off() {
+  local name="$1"
+  if [[ -n "${HL_MOCK_TAILSCALE_SERVE:-}" ]]; then
+    printf 'tailscale serve --service=svc:%s off\n' "$name" >> "$HL_MOCK_TAILSCALE_SERVE"
+    return 0
+  fi
+  sudo tailscale serve --service="svc:$name" off
+}
+
+run_ts_drain() {
+  local name="$1"
+  if [[ -n "${HL_MOCK_TAILSCALE_SERVE:-}" ]]; then
+    printf 'tailscale serve drain svc:%s\n' "$name" >> "$HL_MOCK_TAILSCALE_SERVE"
+    return 0
+  fi
+  sudo tailscale serve drain "svc:$name"
+}
+
+if [[ "$ACTION" == "drain" ]]; then
+  [[ -n "$NAME" ]] || { echo "Usage: scripts/serve drain [--dry-run] <name>" >&2; exit 2; }
+  if ! [[ "$NAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+    echo "Invalid service name '$NAME': use one lowercase DNS label ([a-z0-9-])" >&2
+    exit 2
+  fi
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'tailscale serve drain svc:%s\n' "$NAME"
+    exit 0
+  fi
+  acquire_mutator_lock || exit $?
+  if ! run_ts_drain "$NAME"; then
+    echo "Failed to drain svc:$NAME on host" >&2
+    exit 1
+  fi
+  echo "Drained svc:$NAME on this host; verify service-host state before changing its endpoint."
+  exit 0
+fi
+
+if [[ "$ACTION" == "off" ]]; then
+  [[ -n "$NAME" ]] || { echo "Usage: scripts/serve off [--dry-run] <name>" >&2; exit 2; }
+  if ! [[ "$NAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+    echo "Invalid service name '$NAME': use one lowercase DNS label ([a-z0-9-])" >&2
+    exit 2
+  fi
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'tailscale serve --service=svc:%s off\n' "$NAME"
+    exit 0
+  fi
+  acquire_mutator_lock || exit $?
+  if ! run_ts_off "$NAME"; then
+    echo "Failed to turn off svc:$NAME on host" >&2
+    exit 1
+  fi
+  echo "Turned off host advertisement for svc:$NAME."
+  exit 0
+fi
+
+ACTION="${ACTION:-status}"
+[[ "$ACTION" == "status" || "$ACTION" == "apply" ]] || { echo "Unknown action: $ACTION" >&2; exit 2; }
+[[ -f "$TSV" ]] || { echo "Missing services inventory: $TSV" >&2; exit 1; }
+
+list_tsv() {
+  sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "$TSV" | while read -r svc backend; do
+    [[ -n "${svc:-}" && -n "${backend:-}" ]] || continue
+    printf '%s\t%s\n' "$svc" "$backend"
+  done
+}
+
+if [[ -n "$NAME" ]]; then
+  backend="$(list_tsv | awk -F'\t' -v n="$NAME" '$1 == n { print $2 }')"
+  if [[ -z "$backend" ]]; then
+    echo "Unknown service (not in services.tsv): $NAME" >&2
+    exit 2
+  fi
+  rows="$(printf '%s\t%s\n' "$NAME" "$backend")"
+else
+  rows="$(list_tsv)"
+fi
+
+# Allow tests to inject CapMap / Serve JSON without calling Tailscale.
+# GNU timeout exists on Core; where it is missing (macOS dev machines) fall
+# back to a direct call so a hung tailscaled cannot block agents forever.
+run_ts() {
+  local secs="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@"; else "$@"; fi
+}
+if [[ -n "${HL_TS_STATUS_JSON:-}" ]]; then
+  status_json="$(cat "$HL_TS_STATUS_JSON")"
+else
+  status_json="$(run_ts 15 tailscale status --json)"
+fi
+if [[ -n "${HL_TS_SERVE_JSON:-}" ]]; then
+  serve_json="$(cat "$HL_TS_SERVE_JSON")"
+else
+  serve_json="$(run_ts 15 tailscale serve status --json)"
+fi
+
+dns_suffix="$(jq -r '
+  (.Self.DNSName // "")
+  | sub("\\.$"; "")
+  | split(".")
+  | if length >= 3 then (.[-3:] | join(".")) else "tailebc581.ts.net" end
+' <<<"$status_json")"
+
+probe_http() {
+  local url="$1"
+  local code
+  if [[ -n "${HL_SKIP_LIVE_PROBES:-}" ]]; then
+    # Fixture mode: treat backends as up unless HL_PROBE_BACKEND_<port>=down
+    local port
+    port="$(sed -n 's|.*:\([0-9][0-9]*\).*|\1|p' <<<"$url" | head -1)"
+    local env_key="HL_PROBE_BACKEND_${port:-0}"
+    if [[ "${!env_key:-up}" == "down" ]]; then
+      echo "000"
+      return 0
+    fi
+    echo "200"
+    return 0
+  fi
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 "$url" 2>/dev/null || true)"
+  [[ -n "$code" ]] || code="000"
+  printf '%s' "$code"
+}
+
+probe_https() {
+  local url="$1"
+  local code
+  if [[ -n "${HL_SKIP_LIVE_PROBES:-}" ]]; then
+    local env_key="HL_PROBE_HTTPS_${NAME_FOR_PROBE:-}"
+    if [[ "${!env_key:-up}" == "down" ]]; then
+      echo "000"
+      return 0
+    fi
+    if [[ "${!env_key:-up}" == "skip" ]]; then
+      echo "skip"
+      return 0
+    fi
+    echo "200"
+    return 0
+  fi
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 "$url" 2>/dev/null || true)"
+  [[ -n "$code" ]] || code="000"
+  printf '%s' "$code"
+}
+
+http_ok() {
+  local code="$1"
+  [[ "$code" =~ ^[23][0-9][0-9]$ || "$code" == "401" ]]
+}
+
+classify() {
+  local name="$1" backend="$2"
+  local defined registered advertised
+  defined="$(jq -r --arg k "services/$name" '(.Self.CapMap[$k] // null) != null' <<<"$status_json")"
+  registered="$(jq -r --arg svc "svc:$name" '
+    ((.Self.CapMap["service-host"] // []) | map(has($svc)) | any)
+  ' <<<"$status_json")"
+  advertised="$(jq -r --arg svc "svc:$name" '(.Services[$svc] // null) != null' <<<"$serve_json")"
+
+  local serve_proxy
+  serve_proxy="$(jq -r --arg svc "svc:$name" '
+    (.Services[$svc].Web // {})
+    | to_entries
+    | .[0].value.Handlers["/"].Proxy // empty
+  ' <<<"$serve_json")"
+
+  local backend_code https_code state
+  NAME_FOR_PROBE="$name"
+  backend_code="$(probe_http "$backend")"
+  local https_url="https://${name}.${dns_suffix}/"
+  https_code="$(probe_https "$https_url")"
+
+  if [[ "$defined" != "true" ]]; then
+    state="UNDEFINED"
+  elif [[ "$registered" != "true" ]]; then
+    if [[ "$advertised" == "true" ]]; then
+      state="PENDING_APPROVAL"
+    else
+      state="DEFINED_ZERO_HOSTS"
+    fi
+  elif ! http_ok "$backend_code"; then
+    state="BACKEND_DOWN"
+  elif [[ "$https_code" == "skip" ]]; then
+    state="ONLINE"
+  elif ! http_ok "$https_code"; then
+    state="UNREACHABLE"
+  else
+    state="ONLINE"
+  fi
+
+  # Dograh path evidence (informational).
+  local path_note=""
+  if [[ "$name" == "dograh" ]]; then
+    local api_proxy
+    api_proxy="$(jq -r --arg svc "svc:dograh" '
+      (.Services[$svc].Web // {})
+      | to_entries
+      | .[0].value.Handlers["/api/v1"].Proxy // empty
+    ' <<<"$serve_json")"
+    if [[ -n "$api_proxy" ]]; then
+      path_note="$api_proxy"
+    elif [[ -n "$serve_proxy" ]] && [[ "$(probe_http http://127.0.0.1:8000/api/v1/health)" =~ ^2 ]]; then
+      path_note="service-gateway /api/v1 -> 127.0.0.1:8000"
+    else
+      path_note="missing"
+    fi
+  fi
+
+  jq -n \
+    --arg name "$name" \
+    --arg backend "$backend" \
+    --arg state "$state" \
+    --argjson defined "$defined" \
+    --argjson registered "$registered" \
+    --argjson advertised "$advertised" \
+    --arg serve_proxy "$serve_proxy" \
+    --arg backend_http "$backend_code" \
+    --arg https_url "$https_url" \
+    --arg https_http "$https_code" \
+    --arg dns_suffix "$dns_suffix" \
+    --arg path_note "$path_note" \
+    '{
+      name: $name,
+      svc: ("svc:" + $name),
+      backend: $backend,
+      state: $state,
+      defined: $defined,
+      registered: $registered,
+      advertised: $advertised,
+      serve_proxy: (if $serve_proxy == "" then null else $serve_proxy end),
+      backend_http: $backend_http,
+      https_url: $https_url,
+      https_http: (if $https_http == "skip" then null else $https_http end),
+      dns_suffix: $dns_suffix,
+      dograh_api_proxy: (if $path_note == "" then null else $path_note end)
+    }'
+}
+
+run_ts_serve() {
+  local name="$1" backend="$2"
+  if [[ -n "${HL_MOCK_TAILSCALE_SERVE:-}" ]]; then
+    printf 'tailscale serve --service=svc:%s --https=443 %s\n' "$name" "$backend" >> "$HL_MOCK_TAILSCALE_SERVE"
+    return 0
+  fi
+  sudo tailscale serve --service="svc:$name" --https=443 "$backend"
+}
+
+if [[ "$ACTION" == "apply" ]]; then
+  if [[ "$DRY_RUN" -eq 0 ]]; then
+    acquire_mutator_lock || exit $?
+  fi
+  apply_results='[]'
+  has_error=0
+  while IFS=$'\t' read -r svc backend; do
+    [[ -n "$svc" ]] || continue
+    row="$(classify "$svc" "$backend")"
+    defined="$(jq -r .defined <<<"$row")"
+    advertised="$(jq -r .advertised <<<"$row")"
+    serve_proxy="$(jq -r '.serve_proxy // ""' <<<"$row")"
+    state="$(jq -r .state <<<"$row")"
+
+    def_action="none"
+    adv_action="none"
+
+    if [[ "$defined" != "true" ]]; then
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        def_action="dry_run_define"
+      else
+        if ! svc_define "$svc" >/dev/null; then
+          echo "Failed to define svc:$svc via VIP Services API" >&2
+          has_error=1
+          continue
+        fi
+        def_action="defined"
+      fi
+    fi
+
+    if [[ "$advertised" == "true" && -n "$serve_proxy" && "$serve_proxy" != "$backend" ]]; then
+      echo "refusing automatic retarget of svc:$svc from $serve_proxy to $backend" >&2
+      echo "run 'tailscale serve drain svc:$svc', verify the replacement backend, then apply with an explicit rollback plan" >&2
+      has_error=1
+      continue
+    fi
+
+    if [[ "$advertised" != "true" || "$serve_proxy" != "$backend" ]]; then
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        adv_action="dry_run_advertise"
+      else
+        if ! run_ts_serve "$svc" "$backend"; then
+          echo "Failed to advertise svc:$svc on host" >&2
+          has_error=1
+          continue
+        fi
+        adv_action="advertised"
+      fi
+    fi
+
+    item="$(jq -n --arg name "$svc" --arg backend "$backend" \
+      --arg prev_state "$state" \
+      --arg define "$def_action" \
+      --arg advertise "$adv_action" \
+      '{name: $name, backend: $backend, previous_state: $prev_state, define: $define, advertise: $advertise}')"
+    apply_results="$(jq --argjson item "$item" '. + [$item]' <<<"$apply_results")"
+  done <<<"$rows"
+
+  if [[ "$JSON" -eq 1 ]]; then
+    jq -n --argjson results "$apply_results" '{applied: $results}'
+  else
+    jq -r '.[] | [
+      .name,
+      .backend,
+      .previous_state,
+      .define,
+      .advertise
+    ] | @tsv' <<<"$apply_results" | while IFS=$'\t' read -r n b ps def adv; do
+      if [[ "$def" == "none" && "$adv" == "none" ]]; then
+        printf 'svc:%-16s already configured and advertising %s (state: %s)\n' "$n" "$b" "$ps"
+      else
+        printf 'svc:%-16s applied: define=%s advertise=%s (backend: %s)\n' "$n" "$def" "$adv" "$b"
+      fi
+    done
+  fi
+  exit "$has_error"
+fi
+
+results='[]'
+while IFS=$'\t' read -r svc backend; do
+  [[ -n "$svc" ]] || continue
+  row="$(classify "$svc" "$backend")"
+  results="$(jq --argjson row "$row" '. + [$row]' <<<"$results")"
+done <<<"$rows"
+
+if [[ "$JSON" -eq 1 ]]; then
+  jq -n --argjson services "$results" '{services: $services}'
+else
+  printf '%-16s %-20s %-6s %-6s %-8s %s\n' SERVICE STATE BACKEND HTTPS ADV PROXY
+  jq -r '.[] | [
+    .name,
+    .state,
+    .backend_http,
+    (.https_http // "-"),
+    (if .advertised then "yes" else "no" end),
+    (.serve_proxy // "-")
+  ] | @tsv' <<<"$results" | while IFS=$'\t' read -r n st b h a p; do
+    printf '%-16s %-20s %-6s %-6s %-8s %s\n' "$n" "$st" "$b" "$h" "$a" "$p"
+  done
+fi

@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh the authenticated qBittorrent transfer-status heartbeat
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=qbittorrent-transfer-monitor.service
+
+[Install]
+WantedBy=timers.target

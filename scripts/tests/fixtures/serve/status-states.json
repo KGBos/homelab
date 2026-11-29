@@ -1,0 +1,17 @@
+{
+  "Self": {
+    "DNSName": "core.tailebc581.ts.net.",
+    "CapMap": {
+      "services/beta": [{"Name": "svc:beta", "Ports": ["tcp:443"]}],
+      "services/gamma": [{"Name": "svc:gamma", "Ports": ["tcp:443"]}],
+      "services/delta": [{"Name": "svc:delta", "Ports": ["tcp:443"]}],
+      "services/epsilon": [{"Name": "svc:epsilon", "Ports": ["tcp:443"]}],
+      "services/zeta": [{"Name": "svc:zeta", "Ports": ["tcp:443"]}],
+      "service-host": [{
+        "svc:delta": ["100.1.1.1"],
+        "svc:epsilon": ["100.1.1.2"],
+        "svc:zeta": ["100.1.1.3"]
+      }]
+    }
+  }
+}

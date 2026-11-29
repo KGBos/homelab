@@ -1,0 +1,26 @@
+# service             backend (via service-gateway unless noted; apps remain on their own ports)
+actual-budget         http://127.0.0.1:3106
+beszel                http://127.0.0.1:3110
+documenso             http://127.0.0.1:3131
+homepage              http://127.0.0.1:3119
+homebox               http://127.0.0.1:3122
+homebox-companion     http://127.0.0.1:3123
+immich                http://127.0.0.1:3112
+paperless             http://127.0.0.1:3121
+photos                http://127.0.0.1:3129
+pihole                http://127.0.0.1:3124
+qbittorrent           http://127.0.0.1:3115
+upsnap                http://127.0.0.1:3117
+uptime-kuma           http://127.0.0.1:3118
+vaultwarden           http://127.0.0.1:3120
+home-assistant        http://127.0.0.1:3125
+lab                   http://127.0.0.1:3090
+
+# svc:lab is direct on :3090 (daily launchpad; recovery link target).
+# Arcane and 1Panel are deliberately omitted.
+openspeedtest         http://127.0.0.1:3005
+librespeed            http://127.0.0.1:3006
+scrutiny              http://127.0.0.1:8084
+speedtest-tracker     http://127.0.0.1:8082
+stirling-pdf          http://127.0.0.1:8088
+mealie                http://127.0.0.1:9925

@@ -1,0 +1,12 @@
+[Unit]
+Description=Retry a failed Core vault Kopia snapshot (%i)
+
+[Timer]
+# One shot, 30 minutes after a failed run. The USB enclosure needs 30-45 s to
+# spin up, so an immediate retry would fail the same way; the weekly OnCalendar
+# elapse is far too late, which is the defect this timer exists for (#725).
+# RemainAfterElapse=no lets a later failure re-arm it with a plain start.
+OnActiveSec=30min
+AccuracySec=1min
+RemainAfterElapse=no
+Unit=kopia-vault-retry@%i.service

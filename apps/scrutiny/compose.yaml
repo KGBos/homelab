@@ -1,0 +1,25 @@
+name: scrutiny
+
+services:
+  scrutiny:
+    image: ghcr.io/analogj/scrutiny@sha256:18689773150d6b8b53c94a435f40f7b6e946fd4a6d40b44c64fa2154a5b38941 # hl-track: master-omnibus
+    container_name: scrutiny
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:8084:8080
+    volumes:
+      - /srv/homelab/appdata/scrutiny/config:/opt/scrutiny/config
+      - /srv/homelab/appdata/scrutiny/influxdb:/opt/scrutiny/influxdb
+      - /run/udev:/run/udev:ro
+      - /dev:/dev:ro
+    cap_add:
+      - SYS_RAWIO
+    device_cgroup_rules:
+      - "b *:* rwm"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Operate the Core host backup service.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SERVICE="${HL_BACKUP_SERVICE:-homelab-backup.service}"
+BACKUP_ROOT="${HL_BACKUP_ROOT:-${BACKUP_ROOT:-/srv/data/homelab/backups/automated}}"
+LEGACY_BACKUP_ROOT="${HL_LEGACY_BACKUP_ROOT:-/srv/homelab/backups/automated}"
+BACKUP_ENV="${BACKUP_ENV_FILE:-/srv/homelab/secrets/backup/backup.env}"
+MAX_AGE_HOURS="${HL_BACKUP_MAX_AGE_HOURS:-26}"
+action="${1:-status}"
+
+is_stamp_name() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}$ ]]; }
+
+list_complete_local_stamps() {
+  local dir name root
+  for root in "$BACKUP_ROOT" "$LEGACY_BACKUP_ROOT"; do
+    [[ -n "$root" && -d "$root" ]] || continue
+    sudo -n find "$root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
+      | sort | while read -r name; do
+        is_stamp_name "$name" || continue
+        dir="${root}/${name}"
+        sudo -n test -f "${dir}/secrets.tar.age" 2>/dev/null || continue
+        printf '%s\n' "$name"
+      done
+  done | sort -u
+}
+
+list_remote_stamps() {
+  sudo -n bash -c '
+    set -euo pipefail
+    # shellcheck disable=SC1090
+    source "$1"
+    ssh -i "$SSH_IDENTITY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+      -o ConnectTimeout=15 \
+      "${REMOTE_USER}@${REMOTE_HOST}" "ls -1 ${REMOTE_PATH} 2>/dev/null || true"
+  ' bash "$BACKUP_ENV" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort || true
+}
+
+show_status() {
+  local newest cutoff remote_names remote_count rc=0
+  local replicate_remote local_retention remote_retention age_cutoff would_age
+  printf '=== Core Small-State Backup (systemd) ===\n'
+  sudo -n systemctl show "$SERVICE" --no-pager \
+    --property=Id,ActiveState,SubState,Result,ExecMainStatus,ActiveEnterTimestamp 2>/dev/null || true
+
+  printf '\n=== 7d ERROR lines ===\n'
+  if sudo -n journalctl -t homelab-backup --since '7 days ago' --no-pager 2>/dev/null \
+       | grep -E 'ERROR:'; then
+    :
+  else
+    printf '(none)\n'
+  fi
+
+  printf '\n=== complete local stamps (secrets.tar.age present) ===\n'
+  newest="$(list_complete_local_stamps | tail -1 || true)"
+  if [[ -z "$newest" ]]; then
+    printf '(none)\n'
+    rc=1
+  else
+    list_complete_local_stamps
+    printf 'newest=%s\n' "$newest"
+    cutoff="$(date -d "${MAX_AGE_HOURS} hours ago" +%Y%m%d-%H%M%S)"
+    if [[ "$newest" < "$cutoff" ]]; then
+      printf 'STALE: newest complete stamp is older than %sh\n' "$MAX_AGE_HOURS"
+      rc=1
+    fi
+  fi
+
+  printf '\n=== off-host replication ===\n'
+  replicate_remote="$(sudo -n grep -E '^REPLICATE_REMOTE=' "$BACKUP_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  replicate_remote="${replicate_remote:-0}"
+  if [[ "$replicate_remote" != 1 ]]; then
+    printf 'retired (REPLICATE_REMOTE=0); local stamps only\n'
+  else
+    remote_names="$(list_remote_stamps || true)"
+    if [[ -z "$remote_names" ]]; then
+      printf '(none or unreachable)\n'
+      remote_count=0
+      rc=1
+    else
+      printf '%s\n' "$remote_names"
+      remote_count="$(printf '%s\n' "$remote_names" | grep -c .)"
+    fi
+    printf 'remote_stamp_count=%s\n' "$remote_count"
+    if [[ -n "$newest" ]] && ! grep -Fxq "$newest" <<<"$remote_names"; then
+      printf 'MISSING: newest local stamp %s is not off-host\n' "$newest"
+      rc=1
+    fi
+    if (( remote_count < 2 )); then
+      printf 'WARN: off-host retention is %s stamp(s); policy is 7 days\n' "$remote_count"
+    fi
+  fi
+
+  local_retention="$(sudo -n grep -E '^LOCAL_RETENTION_DAYS=' "$BACKUP_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  local_retention="${local_retention:-3}"
+  printf '\n=== prune preview (name-based; no deletes) ===\n'
+  printf 'local_cutoff=%s (%sd)\n' \
+    "$(date -d "${local_retention} days ago" +%Y%m%d-%H%M%S)" "$local_retention"
+  if [[ "$replicate_remote" == 1 ]]; then
+    remote_retention="$(sudo -n grep -E '^REMOTE_RETENTION_DAYS=' "$BACKUP_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+    remote_retention="${remote_retention:-7}"
+    printf 'remote_cutoff=%s (%sd)\n' \
+      "$(date -d "${remote_retention} days ago" +%Y%m%d-%H%M%S)" "$remote_retention"
+    age_cutoff="$(date -d "${remote_retention} days ago" +%Y%m%d-%H%M%S)"
+    would_age=""
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      [[ "$name" < "$age_cutoff" ]] && would_age+="${name}"$'\n'
+    done <<<"$remote_names"
+    if [[ -z "$would_age" ]]; then
+      printf 'remote age-prune: (none)\n'
+    else
+      printf 'remote age-prune:\n%s' "$would_age"
+    fi
+  fi
+
+  return "$rc"
+}
+
+case "$action" in
+  # Show status even when the start fails: a bare non-zero exit with no stamp
+  # context is how operators end up re-running blind. Propagate the start rc.
+  run) rc=0; sudo -n systemctl start "$SERVICE" || rc=$?; show_status; exit "$rc" ;;
+  status) show_status ;;
+  verify) sudo -n "$ROOT/backups/verify-backup.sh" ;;
+  restore-test)
+    [[ -n "${2:-}" ]] || { echo 'Usage: scripts/backup restore-test <app> [stamp-directory]' >&2; exit 2; }
+    if [[ -n "${3:-}" ]]; then
+      sudo -n "$ROOT/backups/restore-test.sh" "$2" "$3"
+    else
+      sudo -n "$ROOT/backups/restore-test.sh" "$2"
+    fi
+    ;;
+  -h|--help)
+    echo 'Usage: scripts/backup [run|status|verify|restore-test]'
+    echo ''
+    echo 'Commands:'
+    echo '  status          Show small-state backup status (default)'
+    echo '  run             Trigger homelab-backup.service'
+    echo '  verify          Verify small-state backup archives and decryption'
+    echo '  restore-test    Restore one app database or durable state into disposable test state'
+    ;;
+  *)
+    echo 'Usage: scripts/backup [run|status|verify|restore-test]' >&2
+    exit 2
+    ;;
+esac

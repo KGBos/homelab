@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Full offline gate: every suite below. No network, live hosts, Docker sockets
+# or secrets. CI runs this.
+#
+#   One area while iterating:  bash scripts/tests/<name>.sh
+#   Before every push:         bash scripts/test
+#
+# Suites run in parallel (HL_TEST_JOBS, default: CPU count). Each gets its own
+# TMPDIR and HL_MUTATOR_LOCK, so suites never share temp paths or the lock. A
+# failing suite's log is printed at the end; every suite runs either way.
+#
+# Adding a suite: append it to SUITES. Make temp files only with mktemp, never
+# write into the checkout, bind a real port or leave background processes.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+SUITES=(
+  core-local
+  core-apps
+  deploy-fail-closed
+  deployment-relevance
+  rollback-fail-closed
+  retire
+  serve
+  new
+  container-health
+  systemd-units
+  backup-fail-closed
+  backup-restore
+  backup-retention
+  backup-root-and-retry
+  kopia-freshness
+  kopia-scheduled-units
+  kopia-core-recovery-set
+  kopia-media-source
+  pihole-snapshot-integrity
+  qbittorrent-state-backup
+  kuma-monitor-ownership
+)
+
+JOBS="${HL_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
+TEST_TMP="$(mktemp -d)"
+trap 'rm -rf "$TEST_TMP"' EXIT
+export ROOT TEST_TMP
+
+run_suite() {
+  local s="$1" d="$TEST_TMP/$1" rc=0
+  mkdir -p "$d/tmp"
+  TMPDIR="$d/tmp" HL_MUTATOR_LOCK="$d/hl-mutator.lock" \
+    bash "$ROOT/scripts/tests/$s.sh" </dev/null >"$d/log" 2>&1 || rc=$?
+  if ((rc == 0)); then
+    echo "ok    $s"
+  else
+    echo "FAIL  $s (exit $rc)"
+    echo "$s" >>"$TEST_TMP/failed"
+  fi
+}
+export -f run_suite
+
+echo "==> ${#SUITES[@]} suites, up to $JOBS in parallel"
+printf '%s\n' "${SUITES[@]}" | xargs -P "$JOBS" -I{} bash -c 'run_suite "$1"' _ {}
+
+if [[ -s "$TEST_TMP/failed" ]]; then
+  while read -r s; do
+    echo "----- scripts/tests/$s.sh output -----"
+    cat "$TEST_TMP/$s/log"
+  done <"$TEST_TMP/failed"
+  echo "scripts/test: FAILED: $(tr '\n' ' ' <"$TEST_TMP/failed")" >&2
+  exit 1
+fi
+
+echo "All tests passed."

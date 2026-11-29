@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+readonly ENV_FILE="/Users/leon/Library/Application Support/kopia/server.env"
+readonly CACHE_DIRECTORY="/Users/leon/Library/Caches/kopia-server"
+readonly TAILSCALE_BIN="/opt/homebrew/bin/tailscale"
+readonly CERT_FILE="/Users/leon/Library/Application Support/kopia/kopia.crt"
+readonly KEY_FILE="/Users/leon/Library/Application Support/kopia/kopia.key"
+
+[[ -r "${ENV_FILE}" ]] || {
+  echo "missing readable Kopia server environment: ${ENV_FILE}" >&2
+  exit 1
+}
+[[ "$(stat -f '%Lp' "${ENV_FILE}")" == 600 ]] || {
+  echo "Kopia server environment must be mode 600: ${ENV_FILE}" >&2
+  exit 1
+}
+
+set -a
+# shellcheck disable=SC1090
+source "${ENV_FILE}"
+set +a
+
+: "${KOPIA_PASSWORD:?KOPIA_PASSWORD must be set in ${ENV_FILE}}"
+: "${KOPIA_SERVER_PASSWORD:?KOPIA_SERVER_PASSWORD must be set in ${ENV_FILE}}"
+
+[[ -r "${CERT_FILE}" ]] || {
+  echo "missing readable Kopia TLS certificate: ${CERT_FILE}" >&2
+  exit 1
+}
+[[ -r "${KEY_FILE}" ]] || {
+  echo "missing readable Kopia TLS key: ${KEY_FILE}" >&2
+  exit 1
+}
+[[ "$(stat -f '%Lp' "${KEY_FILE}")" == 600 ]] || {
+  echo "Kopia TLS key must be mode 600: ${KEY_FILE}" >&2
+  exit 1
+}
+
+install -d -m 0700 "${CACHE_DIRECTORY}"
+
+# Bind Kopia only to Nexus's tailnet address. The Tailscale app may still be
+# bringing up its interface when this LaunchAgent starts, so wait briefly.
+TAILSCALE_IPV4=""
+for _ in {1..30}; do
+  TAILSCALE_IPV4="$("${TAILSCALE_BIN}" ip -4 2>/dev/null || true)"
+  [[ -n "${TAILSCALE_IPV4}" ]] && break
+  sleep 1
+done
+[[ "${TAILSCALE_IPV4}" == 100.* ]] || {
+  echo "Tailscale IPv4 address is unavailable; refusing to expose Kopia" >&2
+  exit 1
+}
+
+# Repository and HTTP basic-auth passwords come from the sourced environment
+# (KOPIA_PASSWORD, KOPIA_SERVER_PASSWORD). Kopia binds those env vars to the
+# matching flags, so passing the flags would put secrets on argv.
+exec /opt/homebrew/bin/kopia \
+  --config-file="/Users/leon/Library/Application Support/kopia/repository.config" \
+  server start \
+  --address="https://${TAILSCALE_IPV4}:51516" \
+  --tls-cert-file="${CERT_FILE}" \
+  --tls-key-file="${KEY_FILE}" \
+  --server-username=leon \
+  --cache-directory="${CACHE_DIRECTORY}" \
+  --log-dir="/Users/leon/Library/Logs/kopia"

@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# Apply an explicitly approved retirement to one repository-owned application.
+set -euo pipefail
+
+ROOT="${HL_RETIRE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+SCRIPT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/lock.sh
+source "$SCRIPT_ROOT/scripts/lib/lock.sh"
+MANAGED_FILE="${HL_RETIRE_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+STATEFUL_FILE="${HL_RETIRE_STATEFUL_FILE:-$ROOT/config/stateful-apps.txt}"
+RETIRED_FILE="${HL_RETIRE_INDEX:-$ROOT/config/retired-apps.txt}"
+RUNTIME_ROOT="${HL_RETIRE_RUNTIME_ROOT:-/srv/homelab/runtime}"
+APPLY=0
+DRY_RUN=0
+APP=""
+DRAIN_WAIT_SECONDS="${HL_RETIRE_DRAIN_WAIT_SECONDS:-5}"
+
+usage() {
+  cat <<'EOF'
+Apply an approved retirement to one managed application.
+Usage: scripts/retire <app> --apply
+       scripts/retire <app> --dry-run
+
+Options:
+  --apply       Perform the app-scoped backup and cleanup.
+  --dry-run     Validate ownership and print the cleanup plan only.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --apply) APPLY=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *)
+      [[ -z "$APP" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }
+      APP="$1"
+      shift
+      ;;
+  esac
+done
+
+[[ -n "$APP" ]] || { usage >&2; exit 2; }
+if [[ "$APPLY" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
+  echo "--apply is required (or use --dry-run to inspect the plan)" >&2
+  exit 2
+fi
+if [[ "$APPLY" -eq 1 && "$DRY_RUN" -eq 1 ]]; then
+  echo "Use either --apply or --dry-run, not both" >&2
+  exit 2
+fi
+[[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "Invalid app name: $APP" >&2; exit 2; }
+[[ -r "$MANAGED_FILE" && -r "$STATEFUL_FILE" && -r "$RETIRED_FILE" ]] || {
+  echo "Retirement inventories are missing or unreadable" >&2
+  exit 1
+}
+
+is_listed() {
+  local file="$1" value="$2"
+  grep -Fqx "$value" <(sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "$file")
+}
+
+die() {
+  echo "Refusing retirement of $APP: $*" >&2
+  exit 1
+}
+
+is_listed "$MANAGED_FILE" "$APP" && die "app is still in config/managed-apps.txt"
+
+app_dir="$ROOT/apps/$APP"
+app_contract="$app_dir/APP.md"
+
+retired_row="$(awk -F'|' -v app="$APP" '$1 == app { print; exit }' "$RETIRED_FILE")"
+[[ -n "$retired_row" ]] || die "no intentional-retirement row exists"
+retired_fields="$(awk -F'|' -v app="$APP" '$1 == app { print NF; exit }' "$RETIRED_FILE")"
+[[ "$retired_fields" == 4 ]] || die "retired-apps.txt row must have four fields"
+tombstone="$(cut -d'|' -f3 <<<"$retired_row")"
+[[ "$tombstone" == "apps/$APP/RETIREMENT.md" ]] || die "retirement row points outside apps/$APP"
+tombstone_path="$ROOT/$tombstone"
+[[ -r "$tombstone_path" ]] || die "retirement tombstone is missing"
+grep -Fqx "| \`lifecycle\` | \`retired\` |" "$tombstone_path" || \
+  die "retirement tombstone is not marked lifecycle=retired"
+
+# A retirement PR replaces APP.md with this tombstone (#778), so the tombstone
+# carries the former `service:` line when APP.md is already out of the tree.
+service_source="$app_contract"
+if [[ ! -r "$service_source" ]]; then
+  service_source="$tombstone_path"
+  grep -Eq '^\| `former_service` \| ' "$tombstone_path" || \
+    die "preserved APP.md is missing and the tombstone has no former_service row"
+fi
+
+if [[ "$APPLY" -eq 1 ]]; then
+  lock_rc=0
+  hl_acquire_mutator_lock || lock_rc=$?
+  if [[ "$lock_rc" -ne 0 ]]; then
+    hl_report_mutator_lock_failure "$lock_rc"
+    exit "$lock_rc"
+  fi
+fi
+
+declare -a OWNED_CONTAINERS=()
+declare -a ACTIVE_SERVICES=()
+declare -a OWNED_UNITS=()
+
+docker_rows=""
+if [[ -n "${HL_RETIRE_DOCKER_PS_FILE:-}" ]]; then
+  docker_rows="$(cat "$HL_RETIRE_DOCKER_PS_FILE")" || die "Docker inventory could not be read"
+elif ! docker_rows="$(sudo -n docker ps -a --format '{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)"; then
+  die "Docker inventory failed; refusing to infer ownership"
+fi
+while IFS='|' read -r name project working_dir _; do
+  [[ -n "$name" ]] || continue
+  [[ "$project" == "$APP" ]] || continue
+  if [[ "$working_dir" == */apps/"$APP" || "$working_dir" == */deployments/"$APP" ]]; then
+    OWNED_CONTAINERS+=("$name")
+  else
+    die "container $name has project=$APP but no matching ownership path"
+  fi
+done <<<"$docker_rows"
+
+if ((${#OWNED_CONTAINERS[@]} > 0)); then
+  runtime_compose="$RUNTIME_ROOT/deployments/$APP/compose.yaml"
+  [[ -s "$runtime_compose" ]] || die "rollback Compose material is missing at $runtime_compose"
+fi
+
+service_line="$(sed -n 's/^service:[[:space:]]*//p' "$service_source" | head -1)"
+if [[ -z "$service_line" && "$service_source" == "$tombstone_path" ]]; then
+  service_line="$(sed -n 's/^| `former_service` | `\(.*\)` |$/\1/p' "$service_source" | head -1)"
+fi
+if [[ -n "$service_line" && "$service_line" != "none" ]]; then
+  if [[ -n "${HL_RETIRE_TS_STATUS_FILE:-}" ]]; then
+    ts_status="$(cat "$HL_RETIRE_TS_STATUS_FILE")" || die "Tailscale status failed"
+  else
+    ts_status="$(sudo -n tailscale status --json 2>/dev/null)" || die "Tailscale status failed"
+  fi
+  if [[ -n "${HL_RETIRE_TS_SERVE_FILE:-}" ]]; then
+    ts_serve="$(cat "$HL_RETIRE_TS_SERVE_FILE")" || die "Tailscale Serve status failed"
+  else
+    ts_serve="$(sudo -n tailscale serve status --json 2>/dev/null)" || die "Tailscale Serve status failed"
+  fi
+  jq -e '.Self.CapMap | objects' >/dev/null 2>&1 <<<"$ts_status" || die "Tailscale status is incomplete"
+  jq -e '.Services | objects' >/dev/null 2>&1 <<<"$ts_serve" || die "Tailscale Serve status is incomplete"
+
+  IFS=',' read -r -a contract_services <<<"$service_line"
+  for service in "${contract_services[@]}"; do
+    service="${service//[[:space:]]/}"
+    [[ "$service" =~ ^svc:[a-z0-9][a-z0-9-]*$ ]] || die "invalid service in APP.md: $service"
+    short_name="${service#svc:}"
+    defined="$(jq -r --arg key "services/$short_name" '(.Self.CapMap[$key] // null) != null' <<<"$ts_status")"
+    advertised="$(jq -r --arg svc "$service" '(.Services[$svc] // null) != null' <<<"$ts_serve")"
+    if [[ "$defined" == true || "$advertised" == true ]]; then
+      ACTIVE_SERVICES+=("$service")
+    fi
+  done
+fi
+
+systemd_rows=""
+if [[ -n "${HL_RETIRE_SYSTEMD_FILE:-}" ]]; then
+  systemd_rows="$(cat "$HL_RETIRE_SYSTEMD_FILE")" || die "systemd inventory could not be read"
+elif ! systemd_rows="$(sudo -n systemctl list-unit-files 'homelab-*' --no-legend 2>/dev/null)"; then
+  die "systemd inventory failed; refusing to infer ownership"
+fi
+while IFS=$' \t' read -r unit _; do
+  [[ -n "$unit" ]] || continue
+  case "$unit" in
+    "homelab-$APP".*|"homelab-$APP"-*) OWNED_UNITS+=("$unit") ;;
+  esac
+done <<<"$systemd_rows"
+
+if [[ "$APPLY" -eq 1 ]]; then
+  [[ -w "$tombstone_path" ]] || die "retirement tombstone is not writable for evidence"
+fi
+
+print_cmd() {
+  printf '[DRY-RUN]'
+  printf ' %q' "$@"
+  printf '\n'
+}
+
+run_cmd() {
+  if [[ "$DRY_RUN" -eq 1 ]]; then print_cmd "$@"; else "$@"; fi
+}
+
+backup_app() {
+  is_listed "$STATEFUL_FILE" "$APP" || return 0
+  local hook=""
+  for candidate in "$ROOT/apps/$APP/operations/backup" "$ROOT/apps/$APP/backup.sh"; do
+    if [[ -x "$candidate" ]]; then hook="$candidate"; break; fi
+  done
+  hook="${hook:-${HL_RETIRE_BACKUP_COMMAND:-$ROOT/backups/homelab-backup.sh}}"
+  [[ -x "$hook" ]] || die "stateful app backup command is missing: $hook"
+  echo "Backing up stateful app $APP before cleanup."
+  run_cmd sudo -n "$hook"
+}
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo "DRY-RUN: validated intentional retirement contract for $APP."
+fi
+backup_app
+
+for service in "${ACTIVE_SERVICES[@]}"; do
+  run_cmd sudo -n tailscale serve drain "$service"
+  if [[ "$DRY_RUN" -eq 0 && "$DRAIN_WAIT_SECONDS" -gt 0 ]]; then
+    sleep "$DRAIN_WAIT_SECONDS"
+  fi
+  run_cmd sudo -n tailscale serve clear "$service"
+done
+
+for unit in "${OWNED_UNITS[@]}"; do
+  run_cmd sudo -n systemctl disable --now "$unit"
+done
+
+if ((${#OWNED_CONTAINERS[@]} > 0)); then
+  run_cmd sudo -n docker rm -f "${OWNED_CONTAINERS[@]}"
+fi
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  {
+    printf '\n## Retirement apply evidence (%s)\n\n' "$timestamp"
+    printf '%s\n' '- Contract validation: passed.'
+    if is_listed "$STATEFUL_FILE" "$APP"; then
+      printf '%s\n' '- Stateful backup: completed before cleanup.'
+    else
+      printf '%s\n' '- Stateful backup: not required by the stateful-app roster.'
+    fi
+    printf '%s\n' "- Drained and cleared Services: ${ACTIVE_SERVICES[*]:-(none)}."
+    printf '%s\n' "- Disabled app-owned schedulers: ${OWNED_UNITS[*]:-(none)}."
+    printf '%s\n' "- Removed app-owned containers: ${OWNED_CONTAINERS[*]:-(none)}."
+    printf '%s\n' '- Volumes, appdata, secrets, backups, and host data were not targeted.'
+  } >>"$tombstone_path"
+  echo "Retirement apply complete for $APP; evidence appended to $tombstone."
+else
+  echo "DRY-RUN: no backup, exposure, scheduler, container, or tombstone changes were made."
+fi

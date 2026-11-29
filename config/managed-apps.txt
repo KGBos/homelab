@@ -1,0 +1,24 @@
+# Applications owned by the Core-local homelab control plane.
+# One app per line; entries must match apps/<app>/compose.yaml.
+actual-budget
+beszel
+home-assistant
+homepage
+homebox
+homebox-companion
+immich
+lab
+librespeed
+mealie
+openspeedtest
+paperless
+pihole
+photos
+qbittorrent
+scrutiny
+service-gateway
+speedtest-tracker
+stirling-pdf
+upsnap
+uptime-kuma
+vaultwarden

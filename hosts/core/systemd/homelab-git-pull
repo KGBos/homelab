@@ -1,0 +1,440 @@
+#!/usr/bin/env bash
+# Poll origin/master and fast-forward Core to it when the worktree is clean.
+# Leon's merge to master is the deploy approval: there is no separate promotion
+# step. Roll back by reverting the PR on master; this tick follows the revert.
+# Never merges divergent histories. Never touches a dirty tree.
+# Auto-deploy is opt-in (--auto-deploy or HL_AUTO_DEPLOY=1) and runs scripts/reconcile,
+# then sends one ntfy message saying what deployed or that it failed.
+set -Eeuo pipefail
+
+readonly REPO="${HL_GIT_PULL_REPO:-/srv/homelab/infra}"
+readonly REMOTE=origin
+readonly BRANCH=master
+# Marker lives outside the worktree so a failed (or timeout-killed) auto-deploy
+# retries on later ticks after local and remote SHAs already match.
+readonly RUNTIME_ROOT="${HL_RUNTIME_ROOT:-/srv/homelab/runtime}"
+readonly PENDING_RECONCILE="${RUNTIME_ROOT}/git-pull-reconcile-pending"
+readonly DIRTY_FREEZE_FILE="${RUNTIME_ROOT}/git-pull-dirty-freeze"
+# ntfy server and topic for the per-deploy message. The topic is a credential:
+# never log it. Root-only on Core, so it is read through sudo -n.
+readonly NTFY_ENV="${HL_NTFY_ENV:-/srv/homelab/secrets/uptime-kuma/ntfy.env}"
+# Attempt accounting for a failing auto-deploy (#725 decision 3). Format:
+# <target commit> <attempts used> <next attempt epoch> <paged 0|1>.
+readonly ATTEMPT_STATE="${RUNTIME_ROOT}/git-pull-reconcile-attempts"
+readonly MAX_RECONCILE_ATTEMPTS=3
+# Longest backoff step. A next_at further out than this cannot have come from
+# this script, so it is damaged state rather than a schedule (#730 follow-up 1).
+readonly MAX_BACKOFF_SECONDS=900
+# After a state-write failure the tick pages once, then stays quiet for six
+# hours for that target commit. /run so a reboot clears it.
+readonly SUPPRESS_SECONDS=21600
+readonly SUPPRESS_DIR="${HL_GIT_PULL_SUPPRESS_DIR:-/run}"
+readonly MAX_DIRTY_TICKS="${HL_GIT_PULL_MAX_DIRTY_SKIPS:-6}"
+
+# Status lines go to stderr with a syslog priority prefix (<5> notice, <3> err).
+# systemd files them under the unit, so `journalctl -u homelab-git-pull` shows
+# skips and errors next to git and reconcile output (logger split them off).
+log_notice() { printf '<5>%s\n' "$1" >&2; }
+
+suppression_marker() { printf '%s/homelab-git-pull-reconcile-suppressed.%s\n' "$SUPPRESS_DIR" "$1"; }
+
+# One failing state write must page once, not twelve times an hour. The marker
+# is keyed by the target commit; a fresh marker keeps the tick quiet (exit 0,
+# and no reconcile is attempted), and after six hours the tick pages once more
+# and refreshes it. A successful state write removes it.
+handle_state_write_failure() { # <commit>
+  local commit="$1" marker now mtime age
+  marker="$(suppression_marker "$commit")"
+  now="$(date +%s)"
+  if [[ -e "$marker" ]]; then
+    mtime="$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker" 2>/dev/null || printf 0)"
+    [[ "$mtime" =~ ^[0-9]+$ ]] || mtime=0
+    age=$(( now - mtime ))
+    if (( age < SUPPRESS_SECONDS )); then
+      log_notice "attempt state still unwritable; deploy of $commit skipped (${age}s of ${SUPPRESS_SECONDS}s since the page)"
+      exit 0
+    fi
+    log_err "attempt state still unwritable for ${age}s; paging again and skipping the deploy of $commit"
+  else
+    log_err "cannot persist reconcile attempt state; paging once and skipping the deploy of $commit"
+  fi
+  # Redirection errors are reported by the shell, not the command, so the group
+  # needs the redirect: otherwise a "Permission denied" line leaks into the
+  # journal on every tick (#732 review).
+  if ! { printf '%s\n' "$now" >"$marker"; } 2>/dev/null; then
+    printf '%s\n' "$now" | sudo -n tee "$marker" >/dev/null 2>&1 || \
+      log_err "cannot refresh the suppression marker at $marker; later ticks will page again"
+  fi
+  exit 1
+}
+
+clear_suppression() { # <commit>
+  local marker
+  marker="$(suppression_marker "$1")"
+  [[ -e "$marker" ]] || return 0
+  rm -f -- "$marker" 2>/dev/null || sudo -n rm -f -- "$marker" 2>/dev/null || true
+}
+log_err() { printf '<3>%s\n' "$1" >&2; }
+
+# One message per deploy attempt. A failed send is logged, never fatal: the
+# deploy already happened, and failures still page through OnFailure.
+notify() { # <title> <body> [priority]
+  local env="" line server="" topic=""
+  env="$(cat -- "$NTFY_ENV" 2>/dev/null || sudo -n cat -- "$NTFY_ENV" 2>/dev/null)" || env=""
+  while IFS= read -r line; do
+    case "$line" in
+      NTFY_SERVER=*) server="${line#NTFY_SERVER=}" ;;
+      NTFY_TOPIC=*) topic="${line#NTFY_TOPIC=}" ;;
+    esac
+  done <<<"$env"
+  server="${server//\"/}"
+  topic="${topic//\"/}"
+  if [[ -z "$server" || -z "$topic" ]]; then
+    log_notice "deploy message skipped: ntfy settings unreadable"
+    return 0
+  fi
+  if curl -fsS -m 15 -o /dev/null -H "Title: $1" -H "Priority: ${3:-default}" \
+    -d "$2" "${server%/}/${topic}" 2>/dev/null; then
+    log_notice "deploy message sent: $1"
+  else
+    log_notice "deploy message failed to send (topic not logged)"
+  fi
+}
+
+# Which apps a commit range touched, for the message. Reconcile decides what
+# actually redeploys; this is only the human-readable summary.
+changed_apps() { # <from> <to>
+  local apps
+  apps="$(git diff --name-only "$1" "$2" -- apps 2>/dev/null | awk -F/ 'NF>2 {print $2}' | sort -u | paste -sd, - || true)"
+  printf '%s\n' "${apps:-none}"
+}
+
+deploy_summary() { # <from> <to>
+  printf '%s %s\nApps changed: %s\n' "${2:0:7}" "$(git log -1 --format=%s "$2" 2>/dev/null || true)" "$(changed_apps "$1" "$2")"
+}
+
+AUTO_DEPLOY="${HL_AUTO_DEPLOY:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --auto-deploy) AUTO_DEPLOY=1 ;;
+  esac
+done
+
+write_pending_reconcile() {
+  local from_commit="$1" to_commit="$2"
+  if [[ ! -d "$RUNTIME_ROOT" ]]; then
+    mkdir -p "$RUNTIME_ROOT" 2>/dev/null || sudo -n mkdir -p "$RUNTIME_ROOT"
+  fi
+  if [[ -w "$RUNTIME_ROOT" && ( ! -e "$PENDING_RECONCILE" || -w "$PENDING_RECONCILE" ) ]]; then
+    printf '%s %s\n' "$from_commit" "$to_commit" >"$PENDING_RECONCILE"
+    return 0
+  fi
+  printf '%s %s\n' "$from_commit" "$to_commit" | sudo -n tee "$PENDING_RECONCILE" >/dev/null
+}
+
+clear_pending_reconcile() {
+  [[ -e "$PENDING_RECONCILE" ]] || return 0
+  rm -f "$PENDING_RECONCILE" 2>/dev/null || sudo -n rm -f "$PENDING_RECONCILE"
+}
+
+write_dirty_freeze() {
+  local count="$1" local_commit="$2" remote_commit="$3"
+  if [[ ! -d "$RUNTIME_ROOT" ]]; then
+    mkdir -p "$RUNTIME_ROOT" 2>/dev/null || sudo -n mkdir -p "$RUNTIME_ROOT"
+  fi
+  if [[ -w "$RUNTIME_ROOT" && ( ! -e "$DIRTY_FREEZE_FILE" || -w "$DIRTY_FREEZE_FILE" ) ]]; then
+    printf '%d %s %s %s\n' "$count" "$(date +%s)" "$local_commit" "$remote_commit" >"$DIRTY_FREEZE_FILE"
+    return 0
+  fi
+  printf '%d %s %s %s\n' "$count" "$(date +%s)" "$local_commit" "$remote_commit" | sudo -n tee "$DIRTY_FREEZE_FILE" >/dev/null
+}
+
+clear_dirty_freeze() {
+  [[ -e "$DIRTY_FREEZE_FILE" ]] || return 0
+  rm -f "$DIRTY_FREEZE_FILE" 2>/dev/null || sudo -n rm -f "$DIRTY_FREEZE_FILE"
+}
+
+run_reconcile() {
+  local from_commit="$1" to_commit="$2"
+  # Record intent before reconcile so TimeoutStartSec kills still retry.
+  write_pending_reconcile "$from_commit" "$to_commit"
+  if ! "$REPO/scripts/reconcile" --auto --from "$from_commit" --to "$to_commit"; then
+    log_err "automatic reconcile failed"
+    notify "Core deploy failed: ${to_commit:0:7}" \
+      "$(deploy_summary "$from_commit" "$to_commit")Retries automatically, 3 attempts. journalctl -u homelab-git-pull -n 80" high
+    return 1
+  fi
+  clear_pending_reconcile
+  notify "Core deployed ${to_commit:0:7}" "$(deploy_summary "$from_commit" "$to_commit")"
+  return 0
+}
+
+# Seconds to wait after the given attempt fails. The tick runs every five
+# minutes, so the first retry lands on the next tick and later ones back off.
+reconcile_backoff_seconds() { # <attempts used>
+  case "$1" in
+    1) printf '300\n' ;;
+    2) printf '900\n' ;;
+    *) printf '0\n' ;;
+  esac
+}
+
+read_attempts() {
+  local commit="" attempts=0 next_at=0 paged=0 extra="" now
+  now="$(date +%s)"
+  if [[ -r "$ATTEMPT_STATE" ]]; then
+    read -r commit attempts next_at paged extra <"$ATTEMPT_STATE" || true
+    [[ "$attempts" =~ ^[0-9]+$ ]] || attempts=0
+    [[ "$next_at" =~ ^[0-9]+$ ]] || next_at=0
+    [[ "$paged" == 1 ]] || paged=0
+    # Damage must fail toward retrying and paging, never toward silence: a
+    # corrupt far-future value would otherwise suppress both indefinitely.
+    if (( next_at > now + MAX_BACKOFF_SECONDS )); then
+      log_notice "ignoring damaged next_at=${next_at} in ${ATTEMPT_STATE}; retrying now"
+      next_at=0
+    fi
+  fi
+  printf '%s %s %s %s\n' "$commit" "$attempts" "$next_at" "$paged"
+}
+
+write_attempts() { # <commit> <attempts> <next epoch> <paged>
+  local commit="$1" attempts="$2" next_at="$3" paged="$4" line tmp
+  line="$(printf '%s %s %s %s\n' "$commit" "$attempts" "$next_at" "$paged")"
+  # Write beside the target and rename: an ENOSPC partial write must not leave a
+  # truncated file that reads as attempt 0 and buys extra attempts (#730
+  # follow-up 2). The rename is the only visible change.
+  tmp="${ATTEMPT_STATE}.tmp.$$"
+  # A state write that fails must fail the tick: swallowing it made every tick
+  # "attempt 1/3" with exit 0 and no page when the boot SSD was full — the
+  # incident's own condition (#732 review).
+  if [[ -w "$RUNTIME_ROOT" && ( ! -e "$ATTEMPT_STATE" || -w "$ATTEMPT_STATE" ) ]]; then
+    if ! { printf '%s' "$line" >"$tmp" && mv -f -- "$tmp" "$ATTEMPT_STATE"; }; then
+      rm -f -- "$tmp" 2>/dev/null || true
+      return 1
+    fi
+    clear_suppression "$commit"
+    return 0
+  fi
+  if ! { printf '%s' "$line" | sudo -n tee "$tmp" >/dev/null && sudo -n mv -f -- "$tmp" "$ATTEMPT_STATE"; }; then
+    sudo -n rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  clear_suppression "$commit"
+  return 0
+}
+
+clear_attempts() {
+  [[ -e "$ATTEMPT_STATE" ]] || return 0
+  rm -f "$ATTEMPT_STATE" 2>/dev/null || sudo -n rm -f "$ATTEMPT_STATE"
+}
+
+retry_pending_reconcile() {
+  local pending_from="" pending_to="" extra="" state commit attempts next_at paged now backoff
+  read -r pending_from pending_to extra <"$PENDING_RECONCILE" || true
+  if [[ -z "$pending_from" || -z "$pending_to" || -n "$extra" ]]; then
+    log_notice "ignoring invalid pending reconcile marker"
+    clear_pending_reconcile
+    return 0
+  fi
+  if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "${pending_to}^{commit}" 2>/dev/null || true)" ]]; then
+    log_notice "ignoring stale pending reconcile target (not current HEAD)"
+    clear_pending_reconcile
+    return 0
+  fi
+  state="$(read_attempts)"
+  read -r commit attempts next_at paged <<<"$state"
+  if [[ "$commit" != "$pending_to" ]]; then
+    attempts=0
+    next_at=0
+    paged=0
+  fi
+  if [[ "$paged" == 1 ]]; then
+    log_notice "reconcile for ${pending_to:0:7} already gave up after ${MAX_RECONCILE_ATTEMPTS} attempts; not retrying (delete ${ATTEMPT_STATE} or push a new commit to restart)"
+    return 0
+  fi
+  if (( attempts >= MAX_RECONCILE_ATTEMPTS )); then
+    write_attempts "$pending_to" "$attempts" "$next_at" 1 || handle_state_write_failure "$pending_to"
+    log_err "giving up on ${pending_from:0:7}..${pending_to:0:7} after ${attempts} attempts; not retrying until a new commit or explicit clear of ${ATTEMPT_STATE}"
+    exit 1
+  fi
+  now="$(date +%s)"
+  if (( now < next_at )); then
+    log_notice "reconcile retry for ${pending_to:0:7} backs off: next attempt in $(( next_at - now ))s (${attempts}/${MAX_RECONCILE_ATTEMPTS} used)"
+    return 0
+  fi
+  attempts=$((attempts + 1))
+  # Record the attempt before reconcile starts: a tick killed by
+  # TimeoutStartSec then still consumes budget instead of retrying and paging
+  # forever (#730 follow-up 3).
+  write_attempts "$pending_to" "$attempts" 0 0 || handle_state_write_failure "$pending_to"
+  log_notice "retrying selective reconcile for ${pending_from:0:7}..${pending_to:0:7} (attempt ${attempts}/${MAX_RECONCILE_ATTEMPTS})"
+  if run_reconcile "$pending_from" "$pending_to"; then
+    clear_attempts
+    return 0
+  fi
+  if (( attempts >= MAX_RECONCILE_ATTEMPTS )); then
+    write_attempts "$pending_to" "$attempts" 0 1 || handle_state_write_failure "$pending_to"
+    log_err "giving up on ${pending_from:0:7}..${pending_to:0:7} after ${attempts} attempts; not retrying until a new commit or explicit clear of ${ATTEMPT_STATE}"
+    exit 1
+  fi
+  backoff="$(reconcile_backoff_seconds "$attempts")"
+  # Re-read the clock: a slow reconcile must not collapse the 5/15-minute steps
+  # to the next tick (#732 review).
+  write_attempts "$pending_to" "$attempts" "$(( $(date +%s) + backoff ))" 0 || handle_state_write_failure "$pending_to"
+  log_notice "reconcile failed (attempt ${attempts}/${MAX_RECONCILE_ATTEMPTS}); next retry in ${backoff}s"
+  return 0
+}
+
+cd "$REPO"
+
+# Preflight: fail immediately if checkout contains files not owned by the current
+# user or files outside .git that are not writable, preventing silent deployment freeze.
+unowned="$(find "$REPO" ! -user "$(id -u)" -print 2>/dev/null | head -n 1 || true)"
+if [[ -n "$unowned" ]]; then
+  log_err "preflight failed: checkout contains unowned/foreign files: ${unowned}"
+  exit 1
+fi
+unwritable="$(find "$REPO" -name .git -prune -o ! -perm -u+w -print 2>/dev/null | head -n 1 || true)"
+if [[ -n "$unwritable" ]]; then
+  log_err "preflight failed: checkout contains unwritable files: ${unwritable}"
+  exit 1
+fi
+
+branch="$(git rev-parse --abbrev-ref HEAD)"
+if [[ "$branch" != "$BRANCH" ]]; then
+  log_notice "skip: on branch ${branch} (want ${BRANCH})"
+  exit 0
+fi
+
+# When auto-deploy is on, this tick can mutate the live checkout
+# (fast-forward) and redeploy apps, so it serializes against other mutators
+# through the shared lock. HL_MUTATOR_LOCK must point at a path shared
+# across units (the auto-deploy drop-in sets
+# /srv/homelab/runtime/hl-mutator.lock); with the default PrivateTmp /tmp
+# path the lock only guards concurrent runs of this script. A held lock
+# means a mutator is mid-run: skip the tick, the next one retries in five
+# minutes. The lock is reentrant (see scripts/lib/lock.sh): reconcile and
+# deploy run as children of this tick and inherit HL_MUTATOR_HELD, so their
+# own hl_acquire_mutator_lock calls become no-ops instead of deadlocking
+# against the lock this tick already holds.
+if [[ "$AUTO_DEPLOY" -eq 1 && -f "$REPO/scripts/lib/lock.sh" ]]; then
+  # shellcheck disable=SC1090
+  source "$REPO/scripts/lib/lock.sh"
+  # Keep set -e from aborting on the expected contention failure; lock_rc
+  # carries the real result (0, 75 contention, 73 path error).
+  lock_rc=0
+  hl_acquire_mutator_lock || lock_rc=$?
+  if [[ "$lock_rc" -eq 73 ]]; then
+    # A broken lock path will never clear by waiting: fail loudly instead
+    # of misreporting it as contention and silently skipping every tick.
+    # The lock is acquired before the fetch, so this skips the whole tick
+    # (fast-forward included), not just its auto-deploy step.
+    log_err "mutator lock path unwritable (permission/path error, not contention); skipping this tick"
+    exit 1
+  elif [[ "$lock_rc" -ne 0 ]]; then
+    log_notice "skip: mutator lock held by another operation"
+    exit 0
+  fi
+fi
+
+if ! git fetch --quiet "$REMOTE" "$BRANCH"; then
+  log_err "fetch from ${REMOTE} failed"
+  exit 1
+fi
+
+local_sha="$(git rev-parse HEAD)"
+remote_sha="$(git rev-parse "${REMOTE}/${BRANCH}")"
+dirty=false
+if [[ -n "$(git status --porcelain)" ]]; then
+  dirty=true
+fi
+
+# Core follows origin/master: a merge is the deploy approval.
+target_sha="$remote_sha"
+
+if [[ "$AUTO_DEPLOY" -eq 1 && -f "$PENDING_RECONCILE" ]]; then
+  if [[ "$dirty" == true ]]; then
+    log_notice "skip reconcile retry: dirty worktree"
+    exit 0
+  fi
+  retry_pending_reconcile
+fi
+
+if [[ "$local_sha" == "$target_sha" ]]; then
+  clear_dirty_freeze
+  exit 0
+fi
+
+behind=false
+if git merge-base --is-ancestor HEAD "$target_sha"; then
+  behind=true
+fi
+
+ahead=false
+if git merge-base --is-ancestor "${REMOTE}/${BRANCH}" HEAD; then
+  ahead=true
+fi
+
+if [[ "$dirty" == true ]]; then
+  if [[ "$behind" == true ]]; then
+    freeze_count=1
+    if [[ -f "$DIRTY_FREEZE_FILE" ]]; then
+      prev_count="$(awk '{print $1}' "$DIRTY_FREEZE_FILE" 2>/dev/null || true)"
+      if [[ "$prev_count" =~ ^[0-9]+$ ]]; then
+        freeze_count=$((prev_count + 1))
+      fi
+    fi
+    write_dirty_freeze "$freeze_count" "$local_sha" "$target_sha"
+
+    if [[ "$freeze_count" -ge "$MAX_DIRTY_TICKS" ]]; then
+      log_err "CRITICAL: git pull frozen for ${freeze_count} consecutive ticks: dirty worktree while ${REMOTE}/${BRANCH} is ahead (${local_sha:0:7}..${target_sha:0:7})"
+      exit 1
+    fi
+    log_notice "skip pull: dirty worktree while ${REMOTE}/${BRANCH} is ahead (${local_sha:0:7}..${target_sha:0:7}) (tick ${freeze_count}/${MAX_DIRTY_TICKS})"
+  fi
+  exit 0
+fi
+
+clear_dirty_freeze
+
+if [[ "$behind" == true ]]; then
+  log_notice "fast-forward ${local_sha:0:7}..${target_sha:0:7}"
+  git merge --ff-only "$target_sha"
+  if [[ "$AUTO_DEPLOY" -eq 1 ]]; then
+    # A still-pending failed range must not be dropped by a newer merge: widen
+    # the new range back to where that failure started, so its apps redeploy
+    # too (seen 2026-11-28: uptime-kuma's failed range was superseded by a
+    # commit with no app changes and never retried).
+    reconcile_from="$local_sha"
+    if [[ -f "$PENDING_RECONCILE" ]]; then
+      pending_from=""
+      read -r pending_from _ <"$PENDING_RECONCILE" || true
+      if [[ "$pending_from" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$pending_from" "$local_sha" 2>/dev/null; then
+        reconcile_from="$pending_from"
+      fi
+    fi
+    log_notice "pulled ${target_sha:0:7}; selectively reconciling ${reconcile_from:0:7}..${target_sha:0:7}"
+    write_attempts "$target_sha" 1 0 0 || handle_state_write_failure "$target_sha"
+    if run_reconcile "$reconcile_from" "$target_sha"; then
+      clear_attempts
+    else
+      # First failure of a new target commit is attempt 1: retry on the next
+      # tick's backoff instead of paging every five minutes. The cap in
+      # retry_pending_reconcile pages exactly once, after the last attempt.
+      backoff="$(reconcile_backoff_seconds 1)"
+      write_attempts "$target_sha" 1 "$(( $(date +%s) + backoff ))" 0 || handle_state_write_failure "$target_sha"
+      log_notice "first reconcile attempt for ${target_sha:0:7} failed; retry in ${backoff}s"
+    fi
+  else
+    log_notice "pulled ${target_sha:0:7}; deploy remains manual (sudo scripts/deploy)"
+  fi
+  exit 0
+fi
+
+if [[ "$ahead" == true && "$local_sha" != "$remote_sha" ]]; then
+  # Core is ahead of origin (local commits); nothing to pull. Changes reach Core by PR.
+  exit 0
+fi
+
+log_err "diverged from ${REMOTE}/${BRANCH} (${local_sha:0:7} vs ${remote_sha:0:7}); refusing automatic merge"
+exit 1

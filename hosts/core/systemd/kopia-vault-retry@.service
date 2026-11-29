@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule one retry of a failed Core vault Kopia snapshot (%i)
+
+[Service]
+Type=oneshot
+# No RequiresMountsFor here on purpose: the retry has to run while the vault is
+# still missing, because scheduling the next attempt is its whole job. The
+# snapshot unit keeps its own mount gate and fails there instead.
+ExecStart=/srv/homelab/infra/backups/kopia-vault-retry.sh %i
+Nice=10
+UMask=0077

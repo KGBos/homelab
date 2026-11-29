@@ -1,0 +1,14 @@
+[Unit]
+Description=Stats Daemon for system monitoring
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/statsd
+Restart=always
+RestartSec=10
+Environment=HOME=/home/leon
+
+[Install]
+WantedBy=multi-user.target

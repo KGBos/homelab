@@ -1,0 +1,36 @@
+name: homebox
+
+services:
+  homebox:
+    image: ghcr.io/sysadminsmedia/homebox@sha256:b1ad7e3c63f732a5f6daa466e8116be4f545b3b120383a64dcb62beb00a660cc # hl-track: 0.26.2
+    container_name: homebox
+    restart: unless-stopped
+    env_file:
+      - /srv/homelab/secrets/homebox/homebox.env
+    environment:
+      TZ: America/Los_Angeles
+      HBOX_MODE: production
+      HBOX_LOG_LEVEL: info
+      HBOX_LOG_FORMAT: text
+      HBOX_OPTIONS_ALLOW_ANALYTICS: "false"
+      HBOX_OPTIONS_ALLOW_REGISTRATION: "false"
+      HBOX_WEB_MAX_UPLOAD_SIZE: "10"
+    ports:
+      - "127.0.0.1:7745:7745"
+    volumes:
+      - /srv/homelab/appdata/homebox:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "-O", "-", "http://127.0.0.1:7745/api/v1/status"]
+      interval: 60s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

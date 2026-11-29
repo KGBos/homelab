@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Kopia core snapshots every 12 hours
+
+[Timer]
+OnCalendar=00,12:00
+Persistent=true
+Unit=kopia-core-snapshot.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,733 @@
+#!/usr/bin/env bash
+# Fail (and page ntfy) when a Kopia recovery point is not where it should be.
+#
+# Three independent checks, and none may mask another:
+#   - the storage tiers are actually mounted, because every check below reads a
+#     path that still exists on the root disk when a tier is absent (#697);
+#   - the paired Immich point: media and dump tagged as one pair, newest complete
+#     pair fresh;
+#   - every source of the Core vault, one unit each (#654).
+#
+# The vault used to be one 14 TiB snapshot with one shared record, so a single
+# dropped connection to the repository server discarded a whole night and the one
+# record could not say WHICH tree had stopped advancing. Coverage now comes from
+# one roster (config/kopia-vault-sources.tsv) read by both the snapshot payload and
+# this watchdog: one unit per source, one timer per unit, one record per unit, and
+# a page that names the unit which stopped.
+#
+# Read-only: lists snapshots through the review-gated client and never mutates the
+# repository. Topic is a credential - never log it.
+set -euo pipefail
+
+ENV_FILE="${KOPIA_ENV_FILE:-/srv/homelab/secrets/kopia/kopia.env}"
+NTFY_ENV="${NTFY_ENV:-/srv/homelab/secrets/uptime-kuma/ntfy.env}"
+KOPIA_BIN=/usr/bin/kopia
+CONFIG_PATH=/var/lib/kopia/repository.config
+# Kopia writes CLI logs under $HOME by default, which is unavailable under the
+# unit's ProtectHome=true sandbox; keep them inside the writable cache
+# directory so every invocation does not log a read-only write error (#493).
+readonly KOPIA_LOG_DIR=/var/cache/kopia/logs
+export KOPIA_LOG_DIR
+MEDIA_PATH="${KOPIA_MEDIA_PATH:-/srv/vault/private/photos}"
+DUMP_PATH="${KOPIA_DUMP_PATH:-/var/lib/kopia/immich}"
+MAX_AGE_HOURS="${HL_KOPIA_MAX_AGE_HOURS:-26}"
+# Bound the repository read (#769). Kopia's client has no read timeout of its own,
+# so a half-open connection to the Nexus repository server blocks
+# `snapshot list` indefinitely; on 2026-11-22 that left this hourly oneshot
+# `activating` for 1d13h, so freshness stopped being reported at all. 15 min is
+# far above a normal listing (seconds) and well inside the 1h cadence, so one
+# hung run cannot overlap the next. The unit carries TimeoutStartSec as a backstop.
+KOPIA_READ_TIMEOUT="${HL_KOPIA_READ_TIMEOUT_SECONDS:-900}"
+if ! [[ "${KOPIA_READ_TIMEOUT}" =~ ^[0-9]+$ ]] || (( KOPIA_READ_TIMEOUT < 1 )); then
+  KOPIA_READ_TIMEOUT=900
+fi
+readonly KOPIA_READ_TIMEOUT
+# Storage tiers this watchdog depends on. A tier whose fstab entry carries `nofail`
+# and a short device timeout is skipped at boot without failing anything, and every
+# path check below then reads an empty directory on the root disk and finds nothing
+# wrong: /srv/data sat absent for hours after the 2026-11-08 power loss (#697).
+STORAGE_MOUNTS="${HL_STORAGE_MOUNTS:-/srv/vault /srv/data}"
+
+# This helper runs in place from the checkout (the unit's ExecStart points at it),
+# so its own location is the checkout root - derived rather than hardcoded, so the
+# roster and payload defaults cannot drift from the tree that was actually pulled.
+SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P || true)"
+CHECKOUT_ROOT=
+if [[ -n "${SELF_DIR}" ]]; then
+  CHECKOUT_ROOT="$(cd -- "${SELF_DIR}/../../.." 2>/dev/null && pwd -P || true)"
+fi
+
+# The roster is the single owner of "which paths make up which source", shared with
+# backups/kopia-vault-snapshot.sh so a source cannot be scheduled and unwatched.
+VAULT_SOURCES_PATH="${KOPIA_VAULT_SOURCES_PATH:-${CHECKOUT_ROOT:+${CHECKOUT_ROOT}/config/kopia-vault-sources.tsv}}"
+# Directory holding one record per unit: <prefix>.<unit>. The payload writes it
+# after a completed snapshot; nothing else watches these jobs, because a run
+# cancelled while waiting for the mount never fails and never pages.
+VAULT_STATE_DIR="${KOPIA_VAULT_STATE_DIR:-/var/lib/kopia}"
+VAULT_RECORD_PREFIX="${KOPIA_VAULT_RECORD_PREFIX:-last-vault-snapshot}"
+# 192h default: one weekly interval (168h) plus a day of slack for a long run or a
+# boot catch-up. Each roster row carries its own window and overrides this.
+VAULT_MAX_AGE_HOURS="${HL_KOPIA_VAULT_MAX_AGE_HOURS:-192}"
+# Every roster path must live under this root WHERE THE CALLER DECLARES ONE. The
+# unit does not declare it: the roster is the declaration on Core, and the payload
+# already refuses a path outside its own $VAULT. The offline suites point it at a
+# fixture root so a doctored row is rejected end to end.
+VAULT_ROOT="${KOPIA_VAULT_ROOT:-${VAULT_ROOT:-}}"
+# The payload that writes the record. It is NOT installed: it runs in place from
+# the checkout and arrives by `git pull`, so its mtime - not the unit file's - is
+# what marks "a new record writer landed here".
+VAULT_PAYLOAD_PATH="${KOPIA_VAULT_PAYLOAD_PATH:-${CHECKOUT_ROOT:+${CHECKOUT_ROOT}/backups/kopia-vault-snapshot.sh}}"
+LOG_TAG=homelab-kopia-freshness
+# One vault page per run, however many sources failed: see page_vault.
+VAULT_PAGE_SENT=0
+
+log() {
+  logger -t "${LOG_TAG}" -- "${*}"
+  printf '[%s] %s\n' "$(date -Iseconds)" "${*}"
+}
+
+# Send one page. Topic is a credential: it is never logged. The post is bounded
+# too: a hung connection here would otherwise keep the oneshot `activating` with
+# no page delivered, which is the same silent stall the read timeout prevents.
+send_page() { # <title> <body>
+  local title="$1" body="$2"
+  if [[ ! -r "${NTFY_ENV}" ]]; then
+    log "ERROR: freshness page skipped: missing ntfy env"
+    return 1
+  fi
+  # shellcheck disable=SC1090
+  source "${NTFY_ENV}"
+  # `: "${VAR:?}"` would abort the whole shell here, killing the second check and
+  # leaving the operator with a bare bash error instead of a reason. Log and return
+  # like the missing-env branch above, so both checks still record their findings.
+  if [[ -z "${NTFY_SERVER:-}" || -z "${NTFY_TOPIC:-}" ]]; then
+    log "ERROR: freshness page skipped: ntfy env lacks NTFY_SERVER or NTFY_TOPIC"
+    return 1
+  fi
+  local url="${NTFY_SERVER%/}/${NTFY_TOPIC}"
+  if ! curl -fsS --connect-timeout 10 --max-time 30 -o /dev/null \
+    -H "Title: ${title}" \
+    -H "Priority: urgent" \
+    -H "Tags: rotating_light" \
+    -d "${body}" \
+    "${url}" 2>/dev/null; then
+    log "ERROR: ntfy freshness page failed (topic not logged)"
+    return 1
+  fi
+  log "OK ntfy freshness page sent"
+  return 0
+}
+
+# Paired Immich failure. Title and body are the existing alert contract - keep
+# them byte-identical, operators filter on them.
+page() {
+  local reason="$1"
+  log "ERROR: paired Immich freshness failed: ${reason}"
+  send_page "homelab-kopia-backup stale" \
+    "Paired Immich Kopia freshness failed: ${reason}. Check journalctl -u homelab-kopia-backup.service -n 50 and journalctl -t homelab-kopia-freshness."
+}
+
+# One vault source failure. Its own title, its own journal pointer, and the unit in
+# the message so the operator knows which source stopped.
+# One page per RUN, not per unit: every unit is still evaluated and every failure is
+# still logged with its unit and reason, but a night where three sources stopped is
+# one alert rather than three identical titles - repeating a title until it is
+# muted is the failure mode this watchdog exists to prevent. The later sources stay
+# in the journal under the same log tag.
+page_vault() { # <unit> <reason>
+  local unit="$1" reason="$2"
+  log "ERROR: vault source freshness failed: unit=${unit} reason=${reason}"
+  if (( ${VAULT_PAGE_SENT:-0} )); then
+    log "ERROR: vault page already sent this run; unit=${unit} is in the journal only"
+    return 1
+  fi
+  VAULT_PAGE_SENT=1
+  send_page "homelab-vault backup stale" \
+    "Vault Kopia source ${unit} freshness failed: ${reason}. Check journalctl -u kopia-vault-snapshot@${unit}.service -n 50 and journalctl -t homelab-kopia-freshness."
+}
+
+# A missing storage tier is not one source's problem, so it gets its own title and
+# the path in the body rather than a unit name. One page per run, same as page_vault.
+page_storage() { # <reason>
+  local reason="$1"
+  log "ERROR: storage tier freshness failed: ${reason}"
+  if (( ${STORAGE_PAGE_SENT:-0} )); then
+    log "ERROR: storage page already sent this run; ${reason} is in the journal only"
+    return 1
+  fi
+  STORAGE_PAGE_SENT=1
+  send_page "homelab-storage tier missing" \
+    "Core storage tier is not mounted: ${reason}. Check findmnt -T <path> and /etc/fstab; journalctl -t homelab-kopia-freshness."
+}
+
+# --- reading the evidence ----------------------------------------------------
+# Epoch from a record file, or nothing when the file is missing or carries no
+# readable `epoch=<integer>` line. CRLF line endings are tolerated; anything else
+# is the caller's "damaged record" case, never "never ran".
+recorded_epoch() { # <file>
+  local raw
+  [[ -r "$1" ]] || return 0
+  raw="$(awk -F= '/^epoch=/{print $2; exit}' "$1" 2>/dev/null | tr -d '\r' || true)"
+  [[ "${raw}" =~ ^[0-9]+$ ]] || return 0
+  printf '%s\n' "${raw}"
+}
+
+# mtime of a regular file in epoch seconds, or nothing when it cannot be read. A
+# directory is refused: anchoring on one would move whenever any entry in it
+# changed. GNU and BSD stat disagree on the flag, so both spellings are tried.
+file_mtime() { # <path>
+  local path="$1" mtime
+  [[ -f "${path}" && -r "${path}" ]] || return 0
+  mtime="$(stat -c %Y "${path}" 2>/dev/null || stat -f %m "${path}" 2>/dev/null || true)"
+  [[ "${mtime}" =~ ^[0-9]+$ ]] || return 0
+  printf '%s\n' "${mtime}"
+}
+
+# Install time of the unit that runs the payload. Only a FALLBACK anchor: the unit
+# does not carry the payload (see install_anchor below).
+installed_unit_epoch() {
+  local path
+  path="$(systemctl show -p FragmentPath --value 'kopia-vault-snapshot@.service' 2>/dev/null || true)"
+  [[ -n "${path}" ]] || return 0
+  file_mtime "${path}"
+}
+
+# Resolve when the payload that writes the records arrived on this host, into
+# VAULT_ANCHOR_EPOCH and a VAULT_ANCHOR_DESC the caller logs. The payload's own
+# mtime is the only honest answer: it runs in place from the checkout and is
+# delivered by `git pull`, so a payload upgrade can leave the installed unit's
+# mtime untouched - and anchoring on the unit then reads a pull-delivered upgrade
+# as "installed long ago" and pages mid-deploy (Core, 2026-10-20). The unit mtime
+# is the fallback for a host where the payload path cannot be read.
+# The results are globals rather than a printed value on purpose: the caller needs
+# to log which artifact it anchored on, and a command substitution would run in a
+# subshell and lose that.
+install_anchor() {
+  local payload unit_mtime
+  payload="$(file_mtime "${VAULT_PAYLOAD_PATH:-}")"
+  if [[ -n "${payload}" ]]; then
+    VAULT_ANCHOR_EPOCH="${payload}"
+    VAULT_ANCHOR_DESC="payload ${VAULT_PAYLOAD_PATH} mtime=${payload}"
+    return 0
+  fi
+  unit_mtime="$(installed_unit_epoch)"
+  VAULT_ANCHOR_EPOCH="${unit_mtime}"
+  VAULT_ANCHOR_DESC="unit fallback (payload ${VAULT_PAYLOAD_PATH:-unset} unreadable) mtime=${unit_mtime:-unresolved}"
+}
+
+# --- the roster --------------------------------------------------------------
+# One unit per source: the timer that fires it, the service it runs, and the record
+# it leaves behind. These three are pure so the timer, the service and the record
+# can never disagree about which unit they belong to.
+vault_timer_name() { # <unit>
+  printf 'kopia-vault-%s.timer\n' "$1"
+}
+
+vault_service_name() { # <unit>
+  printf 'kopia-vault-snapshot@%s.service\n' "$1"
+}
+
+vault_record_path() { # <unit>
+  local state_dir="${VAULT_STATE_DIR:-/var/lib/kopia}"
+  printf '%s/%s.%s\n' "${state_dir%/}" "${VAULT_RECORD_PREFIX:-last-vault-snapshot}" "$1"
+}
+
+# Read and validate the shared roster, printing one normalized
+# `<unit>\t<path>\t<window_hours>` row per source. On any problem it prints a single
+# `error: <reason>` line and returns 1 instead of a partial roster.
+# The reason travels through stdout, not the journal, because this runs in a command
+# substitution: a log call here would be captured into the caller's rows and never
+# reach the operator, so the caller turns that line into the page body.
+# The rules mirror backups/kopia-vault-snapshot.sh load_unit, because the payload
+# refuses exactly these rows: an invalid unit name, a path outside the vault, a path
+# that escapes it through `..`, a non-integer window, and two different windows for
+# one unit. A roster this reader accepted but the payload refused would schedule a
+# source that can never record a point.
+vault_roster() {
+  local roster="${VAULT_SOURCES_PATH:-}" rows="" seen=""
+  local unit path window root window_so_far
+  root="${VAULT_ROOT%/}"
+  if [[ -z "${roster}" ]]; then
+    printf 'error: roster is unreadable or invalid: no roster path is configured\n'
+    return 1
+  fi
+  if [[ ! -r "${roster}" ]]; then
+    printf 'error: roster is unreadable or invalid: %s is not readable\n' "${roster}"
+    return 1
+  fi
+  while IFS=$'\t' read -r unit path window; do
+    if [[ -z "${unit}" || "${unit}" == \#* ]]; then
+      continue
+    fi
+    if [[ ! "${unit}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+      printf 'error: roster is unreadable or invalid: invalid unit name %s in %s\n' "'${unit}'" "${roster}"
+      return 1
+    fi
+    if [[ "${path}" != /* ]]; then
+      printf 'error: roster is unreadable or invalid: path %s for unit %s is not absolute\n' "'${path}'" "'${unit}'"
+      return 1
+    fi
+    if [[ "${path}" == *..* ]]; then
+      printf 'error: roster is unreadable or invalid: path %s for unit %s escapes the vault\n' "'${path}'" "'${unit}'"
+      return 1
+    fi
+    if [[ -n "${root}" && "${path}" != "${root}"/* ]]; then
+      printf 'error: roster is unreadable or invalid: path %s for unit %s is outside the vault root %s\n' "'${path}'" "'${unit}'" "${root}"
+      return 1
+    fi
+    if [[ ! "${window}" =~ ^[0-9]+$ ]]; then
+      printf 'error: roster is unreadable or invalid: non-numeric window %s for unit %s\n' "'${window}'" "'${unit}'"
+      return 1
+    fi
+    window_so_far="$(printf '%s\n' "${seen}" | awk -F'\t' -v u="${unit}" '$1 == u { print $2; exit }')"
+    if [[ -n "${window_so_far}" && "${window_so_far}" != "${window}" ]]; then
+      printf 'error: roster is unreadable or invalid: unit %s has conflicting windows %s and %s\n' "${unit}" "${window_so_far}" "${window}"
+      return 1
+    fi
+    seen="${seen}${unit}"$'\t'"${window}"$'\n'
+    rows="${rows}${unit}"$'\t'"${path}"$'\t'"${window}"$'\n'
+  done <"${roster}"
+  if [[ -z "${rows}" ]]; then
+    printf 'error: the vault source roster declares no sources: %s\n' "${roster}"
+    return 1
+  fi
+  printf '%s' "${rows}"
+}
+
+# Unique units from roster rows on stdin, in roster order. The roster is the
+# declaration: a unit with no row is not coverage and is never evaluated, however
+# many records are lying around for it.
+vault_units() {
+  local unit path window seen=""
+  while IFS=$'\t' read -r unit path window; do
+    [[ -n "${unit}" ]] || continue
+    if [[ -n "${seen}" ]] && grep -qxF -- "${unit}" <<<"${seen}"; then
+      continue
+    fi
+    seen="${seen}${unit}"$'\n'
+    printf '%s\n' "${unit}"
+  done
+}
+
+# The rows that belong to one unit: several rows share a unit when its paths are
+# small and always make one recovery point together.
+vault_unit_rows() { # <unit>
+  local wanted="$1" unit path window
+  while IFS=$'\t' read -r unit path window; do
+    [[ "${unit}" == "${wanted}" ]] || continue
+    printf '%s\t%s\t%s\n' "${unit}" "${path}" "${window}"
+  done
+}
+
+# --- systemd state, per unit -------------------------------------------------
+# Can this source be scheduled at all? `is-enabled` exits non-zero for disabled,
+# masked and missing units, so the word is taken from stdout rather than the exit
+# status. `masked-runtime` is the same refusal without an on-disk symlink;
+# `enabled-runtime` deliberately is NOT - that timer is only enabled until reboot
+# but it can still fire now, so paging on it would be a false alarm.
+unit_timer_state() { # <unit>
+  local state
+  state="$(systemctl is-enabled "$(vault_timer_name "$1")" 2>/dev/null || true)"
+  printf '%s\n' "${state}"
+}
+
+# Is the timer waiting on its calendar? A stopped timer fires nothing, even when it
+# is enabled.
+unit_timer_active() { # <unit>
+  local state
+  state="$(systemctl is-active "$(vault_timer_name "$1")" 2>/dev/null || true)"
+  printf '%s\n' "${state}"
+}
+
+# Is this source's job running right now? A oneshot unit reports `activating` for
+# the whole of its execution, which is hours for a first full pass. This is not a
+# freshness signal - it only suppresses a page that a run in progress is about to
+# invalidate.
+unit_service_running() { # <unit>
+  local state
+  state="$(systemctl is-active "$(vault_service_name "$1")" 2>/dev/null || true)"
+  case "${state}" in
+    active|activating) return 0 ;;
+  esac
+  return 1
+}
+
+# Wall-clock start of this source's service in epoch seconds, or nothing when it
+# has never started. `--timestamp=unix` keeps this numeric and comparable to an
+# mtime; the monotonic microseconds the unit also reports are not comparable to a
+# file mtime without the boot time. A systemd that rejects `--timestamp=unix`
+# yields nothing here, which only leaves the age anchor in charge - it cannot cause
+# a page on its own.
+unit_service_started_epoch() { # <unit>
+  local raw
+  raw="$(systemctl show -p ExecMainStartTimestamp --timestamp=unix --value "$(vault_service_name "$1")" 2>/dev/null || true)"
+  raw="${raw#@}"
+  [[ "${raw}" =~ ^[0-9]+$ ]] || return 0
+  (( raw > 0 )) || return 0
+  printf '%s\n' "${raw}"
+}
+
+# Has this unit had its chance to produce a point under the payload that is on the
+# host NOW? Only signals attributable to THIS payload count, and there are two:
+#   1. this unit's service has started at or after the record-writing payload landed;
+#   2. that payload landed longer ago than the window.
+# Timer trigger history is deliberately not read. `LastTriggerUSec` describes
+# whatever payload the timer fired under, so after an upgrade it is already set
+# from weeks of the previous payload: trusting it made the deploy-window exemption
+# vanish precisely on the hosts being upgraded, and the watchdog paged mid-deploy
+# (Core, 2026-10-20, one day after the timer's last pre-upgrade firing).
+# A bare `ExecMainStartTimestampMonotonic` ("started since boot") has the same
+# defect: the deploy happens mid-boot, so an earlier start in that boot usually
+# belongs to the old payload. A start is therefore used only when it is attributable
+# by time (1). That keeps first-failure detection immediate for the common case -
+# the first run under this payload fails and the next hourly check pages instead of
+# waiting out (2) - but the immediacy is best-effort: the start is runtime unit
+# state and does not survive a reboot, so a failed first run followed by a reboot
+# loses the attribution and defers the page to (2), up to one window.
+# (2) also bounds the exemption when nothing has run at all: a payload installed but
+# never run cannot stay silent indefinitely. With neither signal, a missing record is
+# still the deploy window, and paging hourly through it is the alert fatigue this
+# watchdog exists to prevent.
+unit_could_have_run() { # <unit>
+  local unit="$1" installed started now_seconds
+  install_anchor
+  installed="${VAULT_ANCHOR_EPOCH}"
+  started="$(unit_service_started_epoch "${unit}")"
+  # One line per missing-record evaluation naming the artifact the exemption
+  # anchored on. A payload path that has drifted shows up here as the unit fallback
+  # instead of silently reinstating the behaviour this fixes.
+  log "vault exemption anchor unit=${unit}: ${VAULT_ANCHOR_DESC}"
+  if [[ -n "${installed}" && -n "${started}" ]] && (( started >= installed )); then
+    return 0
+  fi
+  # Cannot prove the job is unprimed -> do not exempt it.
+  [[ -n "${installed}" ]] || return 0
+  now_seconds="$(date +%s)"
+  (( now_seconds - installed > VAULT_MAX_AGE_HOURS * 3600 ))
+}
+
+# --- one unit ----------------------------------------------------------------
+# Print one reason line per path of <unit> that is missing or empty, so a page names
+# the tree instead of saying "sources bad". This must fail even when the last record
+# is fresh: the next run would either refuse the empty tree (and page through the
+# unit's failure handler) or, worse, record a successful empty recovery point for a
+# source nobody would notice was gone.
+unit_sources_present() { # <unit> <rows>
+  local unit="$1" rows="$2" path row_window entries rc=0
+  while IFS=$'\t' read -r _ path row_window; do
+    [[ -n "${path}" ]] || continue
+    if [[ ! -d "${path}" ]]; then
+      printf 'source path is missing: %s\n' "${path}"
+      rc=1
+      continue
+    fi
+    if ! entries="$(find "${path}" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"; then
+      printf 'source path is unreadable: %s\n' "${path}"
+      rc=1
+      continue
+    fi
+    if [[ "${entries}" == 0 ]]; then
+      printf 'source path is empty: %s\n' "${path}"
+      rc=1
+    fi
+  done <<<"${rows}"
+  return "${rc}"
+}
+
+# Evaluate ONE source. Returns 0 when this source is covered and 1 when it is not;
+# the page (if any) has already been sent by the time it returns. The order is
+# deliberate: schedule first (a source that cannot run cannot be fixed by waiting),
+# then the trees (a vanished path is true regardless of how fresh the last record
+# is), then the record.
+check_vault_unit() { # <unit> <rows for that unit>
+  local unit="$1" rows="$2"
+  local record timer service window path row_window
+  local timer_state timer_active running=0 recorded now_seconds age_seconds
+  local bad_sources reason
+
+  record="$(vault_record_path "${unit}")"
+  timer="$(vault_timer_name "${unit}")"
+  service="$(vault_service_name "${unit}")"
+  window=""
+  while IFS=$'\t' read -r _ path row_window; do
+    [[ -n "${row_window}" ]] || continue
+    window="${row_window}"
+    break
+  done <<<"${rows}"
+  [[ -n "${window}" ]] || window="${VAULT_MAX_AGE_HOURS}"
+
+  # 1. Is the timer installed and able to fire? A disabled or masked timer cannot
+  # produce another point whatever the last record says, so this pages immediately
+  # instead of waiting out the window. It is also the signal that cannot be defeated
+  # by reinstalling units, which refreshes the unit file and re-arms the age anchor.
+  timer_state="$(unit_timer_state "${unit}")"
+  case "${timer_state}" in
+    disabled|masked|masked-runtime)
+      page_vault "${unit}" "${timer} is ${timer_state}: this source cannot produce another point" || true
+      return 1
+      ;;
+    not-found)
+      # The roster can arrive by `git pull` before its timer is installed: that is
+      # the deploy window, not coverage lost.
+      if [[ ! -e "${record}" ]] && ! unit_could_have_run "${unit}"; then
+        log "OK vault unit=${unit} not yet installed: ${timer} does not exist on this host yet, no run attributable to the installed payload"
+        return 0
+      fi
+      page_vault "${unit}" "no installed timer for this source (${timer} is not-found), so no point can be produced" || true
+      return 1
+      ;;
+  esac
+
+  # 2. An enabled but stopped timer fires nothing either.
+  timer_active="$(unit_timer_active "${unit}")"
+  case "${timer_active}" in
+    inactive|failed)
+      if [[ ! -e "${record}" ]] && ! unit_could_have_run "${unit}"; then
+        log "OK vault unit=${unit} not yet primed: ${timer} is ${timer_active} during the initial deploy window"
+        return 0
+      fi
+      page_vault "${unit}" "${timer} is ${timer_active}: this source cannot produce another point" || true
+      return 1
+      ;;
+  esac
+
+  # 3. Is the work that would run actually runnable? A renamed, emptied or replaced
+  # source still snapshots "successfully" and records an empty point.
+  if ! bad_sources="$(unit_sources_present "${unit}" "${rows}")"; then
+    while IFS= read -r reason; do
+      [[ -n "${reason}" ]] || continue
+      page_vault "${unit}" "${reason}" || true
+    done <<<"${bad_sources}"
+    return 1
+  fi
+
+  # 4. A live run is not a failure. This check is hourly and a first full pass has
+  # no recorded duration, so a missing or stale record during a run is expected and
+  # about to change. It cannot hide a dead job: a run that dies leaves the unit
+  # inactive and the next hourly check pages.
+  if unit_service_running "${unit}"; then
+    running=1
+  fi
+
+  # 5. The record itself.
+  if [[ ! -e "${record}" ]]; then
+    if (( running )); then
+      log "OK vault unit=${unit} is running: ${service} has no record to show for it yet"
+      return 0
+    fi
+    if ! unit_could_have_run "${unit}"; then
+      log "OK vault unit=${unit} not yet primed: no ${record} and no run attributable to the installed payload"
+      return 0
+    fi
+    page_vault "${unit}" "no completed snapshot on record (${record}); the payload has run under this install and did not write one" || true
+    return 1
+  fi
+  recorded="$(recorded_epoch "${record}")"
+  if [[ -z "${recorded}" ]]; then
+    page_vault "${unit}" "record is damaged: ${record} carries no readable epoch= line" || true
+    return 1
+  fi
+  now_seconds="$(date +%s)"
+  age_seconds=$(( now_seconds - recorded ))
+  if (( age_seconds < 0 )); then
+    page_vault "${unit}" "recorded point is in the future (${record}); the clock or the record is wrong" || true
+    return 1
+  fi
+  if (( age_seconds > window * 3600 )); then
+    if (( running )); then
+      log "OK vault unit=${unit} is stale but ${service} is running (age_h=$(( age_seconds / 3600 )) window_h=${window})"
+      return 0
+    fi
+    page_vault "${unit}" "newest point is older than ${window}h (age_h=$(( age_seconds / 3600 )))" || true
+    return 1
+  fi
+  log "OK vault freshness unit=${unit} age_h=$(( age_seconds / 3600 )) window_h=${window}"
+  return 0
+}
+
+# Evaluate every source the roster declares. Every unit is evaluated and logged even
+# after one has failed: one dead source must never hide another, which is the whole
+# point of splitting the vault.
+check_vault_points() {
+  local roster_rows units unit unit_rows detail ok=0
+  if ! roster_rows="$(vault_roster)"; then
+    detail="${roster_rows#error: }"
+    [[ -n "${detail}" ]] || detail="roster is unreadable or invalid"
+    page_vault roster "${detail}" || true
+    return 1
+  fi
+  units="$(printf '%s\n' "${roster_rows}" | vault_units)"
+  if [[ -z "${units}" ]]; then
+    page_vault roster "the vault source roster declares no sources" || true
+    return 1
+  fi
+  while IFS= read -r unit; do
+    [[ -n "${unit}" ]] || continue
+    unit_rows="$(printf '%s\n' "${roster_rows}" | vault_unit_rows "${unit}")"
+    if ! check_vault_unit "${unit}" "${unit_rows}"; then
+      ok=1
+    fi
+  done <<<"${units}"
+  return "${ok}"
+}
+
+# --- paired Immich point -----------------------------------------------------
+# Summarize the newest tagged pair from a snapshot listing on stdin:
+#   "<pair> <newest-start> <media 0|1> <dump 0|1>"  or  "none".
+# Only snapshots written by the review-gated job carry tag:backup=immich-kopia,
+# so legacy unpaired snapshots of the same tree are ignored. A pair is complete
+# only when both the media source and the dump source carry the same pair tag;
+# a newest run missing either side must page (pairing rule).
+newest_pair_status() {
+  jq -r --arg media "${MEDIA_PATH}" --arg dump "${DUMP_PATH}" '
+    [ .[]
+      | select((.tags // {})["tag:backup"] == "immich-kopia")
+      | {
+          pair: ((.tags // {})["tag:pair"] // ""),
+          path: .source.path,
+          start: .startTime
+        } ]
+    | if length == 0 then "none"
+      else
+        group_by(.pair)
+        | map({
+            pair: .[0].pair,
+            start: (map(.start) | max),
+            media: any(.[]; .path == $media),
+            dump: any(.[]; .path == $dump)
+          })
+        | sort_by(.start | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)
+        | reverse
+        | .[0]
+        | "\(.pair) \(.start) \(if .media then 1 else 0 end) \(if .dump then 1 else 0 end)"
+      end
+  '
+}
+
+for command_name in awk curl date find jq kopia logger stat systemctl timeout; do
+  command -v "${command_name}" >/dev/null || {
+    log "ERROR: missing required command: ${command_name}"
+    exit 1
+  }
+done
+
+# The repository listing, bounded (#769). `timeout` exits 124 when the read was
+# killed and 137 when the kill-after SIGKILL was needed; the caller keeps those
+# apart so a hung repository read pages as a timeout instead of a generic
+# "cannot list" failure that reads like a permissions or config problem.
+list_snapshots() {
+  timeout --signal=TERM --kill-after=30 "${KOPIA_READ_TIMEOUT}" \
+    "${KOPIA_BIN}" --config-file="${CONFIG_PATH}" snapshot list --json
+}
+
+check_paired_points() {
+  [[ -x "${KOPIA_BIN}" ]] || {
+    page "missing required command: ${KOPIA_BIN}"
+    return 1
+  }
+  [[ -r "${ENV_FILE}" ]] || {
+    page "missing Kopia environment file"
+    return 1
+  }
+  [[ "$(stat -c '%u:%a' "${ENV_FILE}" 2>/dev/null || true)" == 0:600 ]] || {
+    page "Kopia environment file must be root-owned mode 0600"
+    return 1
+  }
+  [[ -s "${CONFIG_PATH}" ]] || {
+    page "Kopia client is not connected"
+    return 1
+  }
+
+  set -a
+  # shellcheck disable=SC1090
+  source "${ENV_FILE}"
+  set +a
+  if [[ -z "${KOPIA_SERVER_URL:-}" || -z "${KOPIA_USER:-}" || -z "${KOPIA_PASSWORD:-}" ]]; then
+    page "Kopia environment file is incomplete (server, user and password are required)"
+    return 1
+  fi
+
+  local snapshots status pair start media_flag dump_flag pair_epoch now_epoch age_seconds list_rc
+  set +e
+  snapshots="$(list_snapshots 2>/dev/null)"
+  list_rc=$?
+  set -e
+  case "${list_rc}" in
+    0) ;;
+    124|137)
+      page "repository snapshot listing timed out after ${KOPIA_READ_TIMEOUT}s (check Nexus repository reachability)"
+      return 1
+      ;;
+    *)
+      page "cannot list repository snapshots"
+      return 1
+      ;;
+  esac
+
+  status="$(newest_pair_status <<<"${snapshots}")" || {
+    page "cannot analyze snapshot pairing"
+    return 1
+  }
+  if [[ "${status}" == none ]]; then
+    page "no paired Immich point in the repository"
+    return 1
+  fi
+
+  read -r pair start media_flag dump_flag <<<"${status}"
+  if [[ "${media_flag}" != 1 || "${dump_flag}" != 1 ]]; then
+    page "newest pair ${pair} is incomplete (media=${media_flag} dump=${dump_flag})"
+    return 1
+  fi
+
+  pair_epoch="$(jq -rn --arg t "${start}" '$t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601')" || {
+    page "cannot parse newest pair time"
+    return 1
+  }
+  now_epoch="$(date +%s)"
+  age_seconds=$(( now_epoch - pair_epoch ))
+  if (( age_seconds > MAX_AGE_HOURS * 3600 )); then
+    page "newest complete pair ${pair} is older than ${MAX_AGE_HOURS}h"
+    return 1
+  fi
+
+  log "OK paired freshness pair=${pair} age_min=$(( age_seconds / 60 )) media=1 dump=1"
+}
+
+# Assert every declared tier is a mount point. A directory that merely exists on the
+# root disk is the failure and not a pass: that is what a skipped `nofail` mount
+# looks like, and it satisfies each path check below.
+check_storage_mounts() {
+  local path failed=0
+  local -a tiers
+  # Explicit split: never inherit an ambient IFS from the caller or the unit env.
+  IFS=' ' read -r -a tiers <<<"${STORAGE_MOUNTS}"
+  for path in "${tiers[@]}"; do
+    if mountpoint -q "${path}" 2>/dev/null; then
+      log "OK storage mount path=${path}"
+    else
+      page_storage "${path} is not a mount point" || true
+      failed=1
+    fi
+  done
+  return "${failed}"
+}
+
+# The three checks are independent and all always run. Running only the vault check
+# first would hide paired failures behind it, and running only the paired path would
+# hide a dead vault source behind a broken repository - so none short-circuits
+# another, each pages for its own failure, and the unit fails if any did.
+storage_ok=0
+if check_storage_mounts; then
+  storage_ok=1
+fi
+vault_ok=0
+if check_vault_points; then
+  vault_ok=1
+fi
+paired_ok=0
+if check_paired_points; then
+  paired_ok=1
+fi
+if (( ! storage_ok || ! vault_ok || ! paired_ok )); then
+  exit 1
+fi

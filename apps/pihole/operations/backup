@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Pre-deploy snapshot of Pi-hole appdata. Empty on first install.
+#
+# Capture rules (issue #437)
+# --------------------------
+# Pi-hole's DNS and gravity state lives in SQLite databases that FTL writes
+# continuously: pihole-FTL.db (WAL mode, query/network history) and gravity.db
+# (rewritten on every gravity update), plus gravity_old.db, the previous gravity
+# database. A plain `tar` of the live tree is therefore not crash-consistent: it
+# can archive a partly applied -wal next to a main file whose committed pages
+# were never checkpointed, which restores torn or stale.
+#
+# Every top-level *.db is captured with SQLite's online backup API instead:
+#
+#   sqlite3 "$SOURCE/<db>" ".timeout $BUSY_TIMEOUT_MS" ".backup '<stage>/<db>'"
+#
+# `.backup` reads a transactionally consistent snapshot without touching the
+# source file, so the container is neither stopped nor restarted: DNS keeps
+# answering for the whole snapshot, and a failed deploy still has the untouched
+# running container to roll back to. `.timeout` makes the backup wait out a
+# writer (FTL commits continuously and a gravity rebuild holds the database for
+# seconds) instead of failing with "database is locked".
+#
+# Each copy is accepted only when it is non-empty and verified (`PRAGMA
+# quick_check` must print ok), then closed out to a single self-contained file,
+# so the archive holds exactly one consistent copy per database at its usual
+# relative path (pihole/gravity.db, pihole/pihole-FTL.db, …). Raw *.db files and
+# their -wal/-shm/-journal write sidecars are never archived, at any depth.
+#
+# Required recovery point: gravity.db and pihole-FTL.db. A Pi-hole is not
+# restorable without them (blocklists, custom DNS records, and query history
+# live in those two files), so a populated appdata tree without either fails the
+# snapshot. gravity_old.db is captured when present but is not required: FTL
+# rebuilds gravity on demand. Nested *.db files (gravity/config/migration
+# backups) are not live — nothing writes them — so they stay in the archive as
+# ordinary files.
+#
+# Everything below fails closed. A missing sqlite3, a failed `.backup`, an
+# unreadable or empty copy, a failed integrity check, a failed free-space
+# preflight, a failed archive, or a missing/leftover member exits non-zero
+# *before* the archive and its checksum are published, so a broken snapshot can
+# never be recorded as this deploy's recovery point.
+set -euo pipefail
+
+SOURCE=/srv/homelab/appdata/pihole
+BACKUP_ROOT=/srv/homelab/backups/pihole
+STAMP="$(date +%Y%m%d-%H%M%S)"
+OUTPUT="$BACKUP_ROOT/$STAMP-pihole-appdata.tar.gz"
+APP="${SOURCE##*/}" # archive members stay `pihole/…`
+STAGE="$BACKUP_ROOT/.stage-$STAMP"
+STAGED_ARCHIVE="$STAGE/pihole-appdata.tar.gz"
+# Mandatory recovery point; keep in step with snapshot_pihole() and the Pi-hole
+# row of backups/README.md.
+REQUIRED_DATABASES="gravity.db pihole-FTL.db"
+# Busy timeout for `.backup` and the free-space margin for the staged copies
+# (see the header). Both are overridable so tests can use small values.
+BUSY_TIMEOUT_MS="${SQLITE_BUSY_TIMEOUT_MS:-30000}"
+FREE_SPACE_MARGIN_KIB="${PIHOLE_FREE_SPACE_MARGIN_KIB:-262144}"
+
+if [[ ! -d "$SOURCE" ]] || [[ -z "$(sudo -n ls -A "$SOURCE" 2>/dev/null || true)" ]]; then
+  echo "pihole: no appdata yet; nothing to back up"
+  exit 0
+fi
+
+for tool in sqlite3 rsync du df; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "pihole: $tool is required for a consistent appdata snapshot" >&2
+    exit 1
+  }
+done
+
+sudo -n install -d -m 0750 "$BACKUP_ROOT"
+cleanup() { sudo -n rm -rf -- "$STAGE" 2>/dev/null || true; }
+trap cleanup EXIT
+
+# Free-space preflight (issue #437): the snapshot stages uncompressed consistent
+# copies next to the compressed archive it writes, so it needs about twice the
+# appdata tree plus a margin. Without this, a nearly full volume fails mid-write
+# and leaves a truncated snapshot behind.
+tree_kib="$(sudo -n du -sk "$SOURCE" | awk '{print $1}')" || {
+  echo "pihole: could not size $SOURCE for the free-space preflight" >&2
+  exit 1
+}
+free_kib="$(sudo -n df -Pk "$BACKUP_ROOT" | awk 'NR==2 {print $4}')" || {
+  echo "pihole: could not read free space for $BACKUP_ROOT" >&2
+  exit 1
+}
+if [[ ! "$tree_kib" =~ ^[0-9]+$ ]] || [[ ! "$free_kib" =~ ^[0-9]+$ ]]; then
+  echo "pihole: unreadable size/free-space value (tree=${tree_kib:-<empty>}, free=${free_kib:-<empty>})" >&2
+  exit 1
+fi
+need_kib=$(( 2 * tree_kib + FREE_SPACE_MARGIN_KIB ))
+if (( free_kib < need_kib )); then
+  echo "pihole: not enough free space in $BACKUP_ROOT for the snapshot: need ${need_kib} KiB (staged copies + archive for ${tree_kib} KiB of appdata), have ${free_kib} KiB" >&2
+  exit 1
+fi
+
+sudo -n rm -rf -- "$STAGE"
+sudo -n install -d -m 0700 "$STAGE/$APP"
+
+# Non-database appdata: pihole.toml, dnsmasq.d, TLS material, hosts,
+# listsCache, and the gravity/config/migration backup directories. The anchored
+# `/*.db` exclude drops only the top-level live databases captured below, so a
+# nested *.db in a migration or backup directory stays in the archive. Sidecar
+# excludes are deliberately unanchored: a -wal/-shm/-journal file is stale
+# wherever it sits. Staging also means an aliased appdata path archives the real
+# tree rather than a top-level symlink member.
+sudo -n rsync -a \
+  --exclude=/*.db --exclude=*-wal --exclude=*-shm --exclude=*-journal \
+  "$SOURCE/" "$STAGE/$APP/"
+
+# Enumerate the live databases through sudo as well: a root-only appdata
+# directory must not read as "no databases" here.
+db_names="$(sudo -n ls -1 "$SOURCE" | grep -E '^[^/]*\.db$' | sort || true)"
+if [[ -z "$db_names" ]]; then
+  echo "pihole: no *.db under $SOURCE; refusing a snapshot without the FTL/gravity databases" >&2
+  exit 1
+fi
+for required in $REQUIRED_DATABASES; do
+  if ! grep -Fxq "$required" <<<"$db_names"; then
+    echo "pihole: required database $required is missing under $SOURCE; refusing a snapshot without the recovery point" >&2
+    exit 1
+  fi
+done
+
+databases=0
+while IFS= read -r relative; do
+  [[ -n "$relative" ]] || continue
+  copy="$STAGE/$APP/$relative"
+  if ! sudo -n sqlite3 "$SOURCE/$relative" ".timeout $BUSY_TIMEOUT_MS" ".backup '$copy'"; then
+    echo "pihole: SQLite online backup failed for $relative; refusing an inconsistent snapshot" >&2
+    exit 1
+  fi
+  if ! sudo -n test -s "$copy"; then
+    echo "pihole: SQLite copy of $relative is empty; refusing a zero-byte recovery point" >&2
+    exit 1
+  fi
+  # quick_check proves the copy is readable; switching it to rollback-journal
+  # mode checkpoints any remaining WAL frames and leaves one self-contained
+  # file (the check itself opens the copy read-write, which would otherwise
+  # leave a stray -shm/-wal pair behind).
+  if ! result="$(sudo -n sqlite3 "$copy" 'PRAGMA quick_check; PRAGMA journal_mode=DELETE;')"; then
+    echo "pihole: SQLite copy of $relative could not be verified" >&2
+    exit 1
+  fi
+  grep -qx ok <<<"$result" || {
+    echo "pihole: SQLite integrity check failed for $relative; refusing a corrupt snapshot" >&2
+    exit 1
+  }
+  grep -qx delete <<<"$result" || {
+    echo "pihole: copy of $relative is still in WAL mode; refusing a snapshot with uncheckpointed frames" >&2
+    exit 1
+  }
+  sudo -n rm -f -- "$copy-wal" "$copy-shm"
+  sudo -n chmod 0600 "$copy"
+  databases=$((databases + 1))
+done <<<"$db_names"
+
+sudo -n tar -czf "$STAGED_ARCHIVE" -C "$STAGE" "$APP" || {
+  echo "pihole: archiving the staged snapshot failed" >&2
+  exit 1
+}
+
+# Inspect the artifact before publishing it: every live database present at its
+# usual relative path, and no raw SQLite sidecar for any of them.
+members="$(sudo -n tar -tzf "$STAGED_ARCHIVE")" || {
+  echo "pihole: staged archive $STAGED_ARCHIVE is unreadable" >&2
+  exit 1
+}
+while IFS= read -r relative; do
+  [[ -n "$relative" ]] || continue
+  grep -Fqx "$APP/$relative" <<<"$members" || {
+    echo "pihole: archive is missing the consistent copy of $relative" >&2
+    exit 1
+  }
+done <<<"$db_names"
+sidecars="$(grep -E '(^|/)[^/]+-(wal|shm|journal)$' <<<"$members" || true)"
+if [[ -n "$sidecars" ]]; then
+  echo "pihole: archive holds raw SQLite sidecars ($sidecars); refusing a torn snapshot" >&2
+  exit 1
+fi
+
+# Publish only after verification, so a failed run leaves no archive and no
+# checksum behind for a deploy to accept.
+sudo -n mv -- "$STAGED_ARCHIVE" "$OUTPUT"
+sudo -n chmod 0600 "$OUTPUT"
+sudo -n sha256sum "$OUTPUT" | sudo -n tee "$OUTPUT.sha256" >/dev/null
+sudo -n chmod 0600 "$OUTPUT.sha256"
+echo "pihole: $databases SQLite database(s) archived as consistent copies"
+echo "pihole appdata snapshot: $OUTPUT"

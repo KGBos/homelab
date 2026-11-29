@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# First-install secret and directory bootstrap for Photos (idempotent; runs before `compose config`).
+# Creates /srv/homelab/secrets/photos/photos.env with stable random secrets when absent.
+# Never prints or logs secret values.
+set -euo pipefail
+
+SECRET_DIR=/srv/homelab/secrets/photos
+SECRET_FILE="$SECRET_DIR/photos.env"
+DATA_MEDIA_DIR="${DATA_MEDIA_DIR:-/srv/vault/photos/media}"
+
+# Protect root filesystem from unmounted spillover
+if ! findmnt -M /srv/vault >/dev/null 2>&1; then
+  echo "ERROR: /srv/vault is not mounted. Refusing to run photos preflight to protect root filesystem." >&2
+  exit 1
+fi
+
+# Ensure bulk media directory exists on Core
+sudo -n install -d -m 0755 "$DATA_MEDIA_DIR"
+
+# Ensure read-only mount sentinel exists and is readable on mounted storage
+SENTINEL_FILE="$DATA_MEDIA_DIR/.mount-ready"
+if ! sudo -n test -f "$SENTINEL_FILE"; then
+  sudo -n touch "$SENTINEL_FILE"
+  sudo -n chmod 0444 "$SENTINEL_FILE"
+fi
+if ! sudo -n test -r "$SENTINEL_FILE"; then
+  echo "ERROR: Storage sentinel $SENTINEL_FILE is not readable." >&2
+  exit 1
+fi
+
+# Machine learning runs remotely on Mainframe; photos does not join the local
+# immich-ml bridge network.
+
+if sudo -n test -s "$SECRET_FILE" 2>/dev/null; then
+  exit 0
+fi
+
+hex() { openssl rand -hex "$1"; }
+
+DB_PASS="$(hex 24)"
+JWT_SEC="$(hex 32)"
+
+umask 077
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+
+cat >"$tmp" <<EOF
+# Photos secrets. Generated once by apps/photos/operations/preflight.
+# PostgreSQL Credentials
+DB_HOSTNAME=database
+DB_USERNAME=postgres
+DB_PASSWORD=$DB_PASS
+DB_DATABASE_NAME=photos
+
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=$DB_PASS
+POSTGRES_DB=photos
+
+# Redis Host
+REDIS_HOSTNAME=redis
+
+# Immich JWT Session Secret
+JWT_SECRET=$JWT_SEC
+EOF
+
+sudo -n install -d -m 0700 "$SECRET_DIR"
+sudo -n install -m 0600 "$tmp" "$SECRET_FILE"

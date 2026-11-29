@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Reapply a committed Compose definition without modifying persistent data.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/ui.sh
+source "$ROOT/scripts/lib/ui.sh"
+# shellcheck source=lib/lock.sh
+source "$ROOT/scripts/lib/lock.sh"
+# shellcheck source=lib/deploy-record.sh
+source "$ROOT/scripts/lib/deploy-record.sh"
+# shellcheck source=lib/core-apps.sh
+source "$ROOT/scripts/lib/core-apps.sh"
+MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+STATEFUL_FILE="${HL_STATEFUL_FILE:-$ROOT/config/stateful-apps.txt}"
+RUNTIME_ROOT="$(hl_runtime_root)"
+WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
+APP=""
+COMMIT=""
+DRY_RUN=0
+NO_BACKUP=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --to) COMMIT="${2:-}"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --no-backup) NO_BACKUP=1; shift ;;
+    -h|--help) echo 'Usage: scripts/rollback [--dry-run] [--no-backup] <app> --to <commit>'; exit 0 ;;
+    -*) echo "Unknown option: $1" >&2; exit 2 ;;
+    *) [[ -z "$APP" ]] || { echo "Unexpected argument: $1" >&2; exit 2; }; APP="$1"; shift ;;
+  esac
+done
+[[ -n "$APP" && -n "$COMMIT" ]] || { echo 'Usage: scripts/rollback [--dry-run] <app> --to <commit>' >&2; exit 2; }
+hl_roster_has "$MANAGED_FILE" "$APP" || { echo "Unknown or unmanaged app: $APP" >&2; exit 2; }
+resolved="$(git -C "$ROOT" rev-parse --verify "$COMMIT^{commit}")"
+git -C "$ROOT" cat-file -e "$resolved:apps/$APP/compose.yaml"
+if ! git -C "$ROOT" diff --quiet "$resolved" HEAD -- "apps/$APP" ":(exclude)apps/$APP/compose.yaml"; then
+  echo "Refusing rollback: non-Compose inputs for $APP differ at $resolved; restore the full app definition before retrying." >&2
+  exit 1
+fi
+tmp="$(mktemp)"
+trap 'rm -f "$tmp" "${metadata_tmp:-}"' EXIT
+git -C "$ROOT" show "$resolved:apps/$APP/compose.yaml" >"$tmp"
+cmd=(sudo -n docker compose --project-directory "$ROOT/apps/$APP" -f "$tmp")
+"${cmd[@]}" config --quiet
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  printf '[dry-run]'
+  printf ' %q' "${cmd[@]}" pull
+  printf '\n[dry-run]'
+  printf ' %q' "${cmd[@]}" up -d --wait --wait-timeout "$WAIT_TIMEOUT"
+  printf '\n'
+  exit 0
+fi
+
+# Serialize all Core-local mutations through the shared lock.
+lock_rc=0
+hl_acquire_mutator_lock || lock_rc=$?
+if [[ "$lock_rc" -ne 0 ]]; then
+  hl_report_mutator_lock_failure "$lock_rc"
+  exit "$lock_rc"
+fi
+
+rollback_abort() {
+  local rc="$1" label="$2" recovery="$3"
+  hl_onoe "${APP}: ${label} failed (exit ${rc})."
+  hl_onoe "${APP}: previous deployments/${APP}.json and compose snapshot were left unchanged."
+  hl_onoe "${APP}: ${recovery}"
+  exit "$rc"
+}
+
+# Rolling back a stateful app can downgrade schemas or volume formats, so it
+# gets the same pre-mutation recovery point that deploy requires.
+if hl_roster_has "$STATEFUL_FILE" "$APP"; then
+  if [[ "$NO_BACKUP" -eq 1 ]]; then
+    hl_opoo "$APP: rolling back a STATEFUL app without a pre-rollback backup (--no-backup)."
+  else
+    hl_ohai "Backing up ${APP} before rollback"
+    backup_rc=0
+    sudo -n "$ROOT/backups/homelab-backup.sh" || backup_rc=$?
+    if (( backup_rc == 75 )); then
+      hl_onoe "${APP}: pre-rollback backup did not run because another backup holds the lock; refusing to roll back without a fresh recovery point."
+      hl_onoe "${APP}: previous deployments/${APP}.json and compose snapshot were left unchanged."
+      hl_onoe "${APP}: wait for the other backup to finish, then retry: scripts/rollback ${APP} --to ${COMMIT}"
+      exit 75
+    elif (( backup_rc != 0 )); then
+      rollback_abort "$backup_rc" "pre-rollback backup" \
+        "fix the backup failure, then retry: scripts/rollback ${APP} --to ${COMMIT}"
+    fi
+  fi
+fi
+
+stage_rc=0
+"${cmd[@]}" pull || stage_rc=$?
+if [[ "$stage_rc" -ne 0 ]]; then
+  rollback_abort "$stage_rc" "image pull" \
+    "inspect image/registry access, then retry: scripts/rollback ${APP} --to ${COMMIT}"
+fi
+stage_rc=0
+"${cmd[@]}" up -d --wait --wait-timeout "$WAIT_TIMEOUT" || stage_rc=$?
+if [[ "$stage_rc" -ne 0 ]]; then
+  rollback_abort "$stage_rc" "compose up" \
+    "inspect containers with docker compose ps; retry the rollback or restore from the pre-rollback backup."
+fi
+stage_rc=0
+"${cmd[@]}" ps || stage_rc=$?
+if [[ "$stage_rc" -ne 0 ]]; then
+  rollback_abort "$stage_rc" "compose ps" \
+    "inspect running containers, then retry the rollback to publish the record or restore from the pre-rollback backup."
+fi
+
+meta_dir="$(hl_deployments_dir "$RUNTIME_ROOT")"
+sha="$(sha256sum "$tmp" | awk '{print $1}')" \
+  || rollback_abort "$?" "compose snapshot hash" \
+    "retry: scripts/rollback ${APP} --to ${COMMIT}"
+images="$("${cmd[@]}" config --images | jq -Rsc 'split("\n")|map(select(length>0))')" \
+  || rollback_abort "$?" "compose image listing" \
+    "inspect running compose, then retry the rollback to publish the record or restore from the pre-rollback backup."
+metadata_tmp="$(mktemp)"
+jq -n --arg app "$APP" --arg commit "$resolved" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg compose_sha256 "$sha" --argjson images "$images" '{app:$app,commit:$commit,deployed_at:$timestamp,compose_sha256:$compose_sha256,images:$images,rollback:true}' >"$metadata_tmp" \
+  || rollback_abort "$?" "deployment-record construction" \
+    "retry: scripts/rollback ${APP} --to ${COMMIT}"
+publish_rc=0
+hl_publish_deployment_record "$APP" "$metadata_tmp" "$tmp" "$meta_dir" || publish_rc=$?
+if [[ "$publish_rc" -ne 0 ]]; then
+  hl_onoe "${APP}: deployment-record publication failed (exit ${publish_rc})."
+  exit "$publish_rc"
+fi

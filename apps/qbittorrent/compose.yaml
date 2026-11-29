@@ -1,0 +1,43 @@
+name: qbittorrent
+
+services:
+  qbittorrent:
+    image: ghcr.io/hotio/qbittorrent@sha256:65c5c08ef4adf2c971b3a20f9440fa17a2061584141e0f2eaf501a09baf79e70 # hl-track: release
+    container_name: qbittorrent
+    restart: unless-stopped
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: America/Los_Angeles
+      UMASK: "002"
+      WEBUI_PORTS: "8180/tcp"
+      LIBTORRENT: "v1"
+      VPN_ENABLED: "false"
+    ports:
+      - "127.0.0.1:8180:8180"
+      - "6881:6881/tcp"
+      - "6881:6881/udp"
+    volumes:
+      - type: bind
+        source: /srv/homelab/appdata/qbittorrent
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/data/torrents
+        target: /data/torrents
+        bind:
+          create_host_path: false
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:8180/ >/dev/null && test -w /data/torrents"]
+      interval: 30s
+      timeout: 10s
+      start_period: 45s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

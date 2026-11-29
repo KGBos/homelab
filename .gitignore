@@ -1,0 +1,59 @@
+# Secrets and credentials (examples are tracked intentionally)
+.env
+.env.*
+!.env.example
+!**/.env.example
+!**/*.env.example
+!**/secrets.env.example
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# Local secret dirs / migration evidence with real credentials
+.migration-staging/
+**/secrets/**
+!**/secrets/**/*.example
+!**/secrets/**/*.env.example
+
+# External disks / bulk media (never commit)
+EVO/
+Helix/
+
+# Dependencies and virtualenvs
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pnpm-store/
+
+# Build / tooling output
+dist/
+build/
+*.egg-info/
+.coverage
+htmlcov/
+.next/
+out/
+
+# OS / editor
+.DS_Store
+._.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*~
+.idea/
+.vscode/
+*.code-workspace
+
+# Local runtime scratch (never commit appdata)
+appdata/
+*.db
+*.sqlite
+*.sqlite3
+sweep_results/

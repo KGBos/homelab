@@ -1,0 +1,582 @@
+#!/usr/bin/env bash
+# Detect drifted or undeployed Compose applications and reconcile them to desired state.
+set -euo pipefail
+
+SCRIPT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${HL_RECONCILE_ROOT:-$(cd "$SCRIPT_ROOT/.." && pwd)}"
+# shellcheck source=lib/ui.sh
+source "$SCRIPT_ROOT/lib/ui.sh"
+# shellcheck source=lib/container-health.sh
+source "$SCRIPT_ROOT/lib/container-health.sh"
+# shellcheck source=lib/deployment-relevance.sh
+source "$SCRIPT_ROOT/lib/deployment-relevance.sh"
+# shellcheck source=lib/core-apps.sh
+source "$SCRIPT_ROOT/lib/core-apps.sh"
+
+MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
+AUTO_DEPLOY_FILE="${HL_AUTO_DEPLOY_FILE:-$ROOT/config/auto-deploy-apps.txt}"
+SERVICES_FILE="${HL_SERVICES_FILE:-$ROOT/hosts/core/tailscale/services.tsv}"
+SYSTEMD_UNITS_DIR="${HL_SYSTEMD_UNITS_DIR:-$ROOT/hosts/core/systemd}"
+KUMA_MONITORS="${HL_KUMA_MONITORS:-$ROOT/apps/uptime-kuma/owned-monitors.txt}"
+KUMA_DB="${HL_KUMA_DB:-/srv/homelab/appdata/uptime-kuma/kuma.db}"
+# shellcheck source=../apps/uptime-kuma/scripts/owned-monitors.sh
+source "$SCRIPT_ROOT/../apps/uptime-kuma/scripts/owned-monitors.sh"
+RUNTIME_ROOT="$(hl_runtime_root)"
+DEPLOY_COMMAND="${HL_RECONCILE_DEPLOY:-$ROOT/scripts/deploy}"
+
+DRY_RUN=0
+PRUNE=0
+JSON=0
+CHECK_ONLY=0
+RUNTIME=0
+NO_WAIT=0
+ALLOW_DIRTY=0
+AUTO_MODE=0
+TARGET_APP=""
+FROM_COMMIT=""
+TO_COMMIT=""
+
+usage() {
+  cat <<'EOF'
+Reconcile deployed application containers with desired Git state.
+Usage: scripts/reconcile [options] [app]
+
+Options:
+  --check        Report configuration drift for managed apps only (configuration metadata
+                 and repository files; runtime container health is not evaluated).
+                 Exits 0 when configuration matches desired state, 1 when drift is detected.
+                 Combine with --runtime to also report live container health.
+  --runtime      Report live runtime container health for managed apps (read-only; never
+                 deploys, restarts, stops or scales anything). Combine with --check, or use
+                 alone for the health report by itself. A completed one-shot container
+                 (restart policy "no", exit code 0) is not an anomaly; a service expected to
+                 stay running (unless-stopped/always/on-failure) that is not running is.
+  --dry-run      Show which apps would be reconciled without making changes
+  --prune        Preview stale managed resources (read-only; never deletes)
+  --json         Emit the stale-resource preview as JSON (requires --prune)
+  --no-wait      Do not wait for container health during redeployment
+  --allow-dirty  Allow reconciliation even if working tree has unstaged/uncommitted changes
+  --from COMMIT  Limit candidates to deployment-relevant app changes after COMMIT
+  --to COMMIT    End of the selective commit range (requires --from)
+  --auto         Deploy only apps explicitly listed in config/auto-deploy-apps.txt
+  [app]          Reconcile only the specified managed application
+
+Exit codes:
+  0  no configuration drift (and, with --runtime, no runtime anomaly)
+  1  configuration drift detected (--check)
+  2  usage error
+  3  runtime health anomaly detected (--runtime): unhealthy, stopped or unmeasurable
+     managed app. A NOT DEPLOYED app is informational and does not set this code.
+     With --check --runtime, configuration drift (1) wins.
+
+Runtime health labels (from scripts/lib/container-health.sh):
+  HEALTHY       running and healthy; completed one-shot containers (restart "no", exit 0)
+                are expected to finish and are not anomalies
+  STARTING      running with Health "starting"; reported but not an anomaly (exit 0)
+  UNHEALTHY     running but not healthy, only partially running, or a one-shot that failed
+  RESTARTING    container State is restarting (counted as a runtime anomaly)
+  STOPPED       deployed but no running container (may be an intentional manual stop
+                or a scaled-to-zero workload; nothing is restarted automatically)
+  NOT DEPLOYED  no deployment recorded for a managed app (informational only: several
+                managed apps are deliberately undeployed, and it does not set exit 3)
+  UNKNOWN       container state could not be measured (for example, Docker unreachable)
+
+--runtime is read-only and cannot be combined with --prune, --auto, --from, --to or the
+deploy-only options (--dry-run, --no-wait, --allow-dirty).
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --check) CHECK_ONLY=1; shift ;;
+    --runtime) RUNTIME=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --prune) PRUNE=1; shift ;;
+    --json) JSON=1; shift ;;
+    --no-wait) NO_WAIT=1; shift ;;
+    --allow-dirty) ALLOW_DIRTY=1; shift ;;
+    --auto) AUTO_MODE=1; shift ;;
+    --from)
+      [[ $# -ge 2 ]] || { echo "--from requires a commit" >&2; exit 2; }
+      FROM_COMMIT="$2"; shift 2 ;;
+    --to)
+      [[ $# -ge 2 ]] || { echo "--to requires a commit" >&2; exit 2; }
+      TO_COMMIT="$2"; shift 2 ;;
+    -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *)
+      if [[ -n "$TARGET_APP" ]]; then
+        echo "Unexpected argument: $1" >&2
+        usage >&2
+        exit 2
+      fi
+      TARGET_APP="$1"
+      shift
+      ;;
+  esac
+done
+
+[[ -f "$MANAGED_FILE" ]] || { echo "Missing managed-app list: $MANAGED_FILE" >&2; exit 1; }
+
+managed_apps() { hl_roster_lines "$MANAGED_FILE"; }
+auto_deploy_apps() { hl_roster_lines "$AUTO_DEPLOY_FILE"; }
+
+is_managed() {
+  hl_roster_has "$MANAGED_FILE" "$1"
+}
+
+is_auto_deployable() {
+  hl_roster_has "$AUTO_DEPLOY_FILE" "$1"
+}
+
+record_preview() {
+  local kind="$1" name="$2" state="$3" detail="$4" row
+  if [[ "$JSON" -eq 1 ]]; then
+    row="$(jq -cn --arg kind "$kind" --arg name "$name" --arg state "$state" --arg detail "$detail" \
+      '{kind:$kind,name:$name,state:$state,detail:$detail}')"
+    PREVIEW_ROWS="$(jq --argjson row "$row" '. + [$row]' <<<"$PREVIEW_ROWS")"
+  else
+    printf '%s %s %s (%s)\n' "$state" "$kind" "$name" "$detail"
+  fi
+}
+
+preview_stale_resources() {
+  local docker_rows ts_status ts_serve systemd_rows monitor_rows
+  local project working_dir name unit monitor _
+  local stale_count=0 unmanaged_count=0 unavailable_count=0
+  local live_services desired_services desired_monitors managed_monitors
+  local monitor_roster_ok=0
+  PREVIEW_ROWS='[]'
+  if [[ "$JSON" -eq 0 ]]; then
+    printf 'Starting read-only stale-resource preview (no resources will be changed).\n'
+  fi
+
+  if [[ ! -r "$SERVICES_FILE" ]]; then
+    record_preview services-roster "$SERVICES_FILE" UNAVAILABLE "missing or unreadable desired service inventory"
+    unavailable_count=$((unavailable_count + 1))
+  fi
+  if [[ ! -d "$SYSTEMD_UNITS_DIR" ]]; then
+    record_preview scheduler-roster "$SYSTEMD_UNITS_DIR" UNAVAILABLE "missing desired systemd unit directory"
+    unavailable_count=$((unavailable_count + 1))
+  fi
+  if kuma_load_owned_monitors "$KUMA_MONITORS"; then
+    monitor_roster_ok=1
+    desired_monitors="$KUMA_DESIRED_MONITORS"
+    managed_monitors="$KUMA_MANAGED_MONITORS"
+  else
+    desired_monitors=""
+    managed_monitors=""
+    record_preview monitor-roster "$KUMA_MONITORS" UNAVAILABLE "${KUMA_MONITORS_ERROR:-missing or unreadable monitor ownership inventory}"
+    unavailable_count=$((unavailable_count + 1))
+  fi
+
+  if [[ -n "${HL_RECONCILE_DOCKER_PS_FILE:-}" ]]; then
+    if ! docker_rows="$(cat "$HL_RECONCILE_DOCKER_PS_FILE")"; then
+      docker_rows=""
+      record_preview container-inventory docker UNAVAILABLE "could not read injected Docker inventory"
+      unavailable_count=$((unavailable_count + 1))
+    fi
+  elif ! docker_rows="$(sudo -n docker ps -a --format '{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}|{{.Image}}' 2>/dev/null)"; then
+    docker_rows=""
+    record_preview container-inventory docker UNAVAILABLE "docker ps failed; refusing to infer ownership"
+    unavailable_count=$((unavailable_count + 1))
+  fi
+  while IFS='|' read -r name project working_dir _; do
+    [[ -n "$name" ]] || continue
+    if [[ -z "$project" || -z "$working_dir" || \
+      ("$working_dir" != */apps/"$project" && "$working_dir" != */deployments/"$project") ]]; then
+      record_preview container "$name" UNMANAGED "missing matching Compose project and working-dir metadata"
+      unmanaged_count=$((unmanaged_count + 1))
+    elif ! is_managed "$project"; then
+      record_preview container "$name" STALE "owned by retired or absent app '$project'"
+      stale_count=$((stale_count + 1))
+    fi
+  done <<<"$docker_rows"
+
+  desired_services=""
+  if [[ -r "$SERVICES_FILE" ]]; then
+    desired_services="$(hl_roster_lines "$SERVICES_FILE" | awk '{print $1}')"
+  fi
+  if [[ -n "${HL_RECONCILE_TS_STATUS_FILE:-}" ]]; then
+    if ! ts_status="$(cat "$HL_RECONCILE_TS_STATUS_FILE")"; then ts_status=""; fi
+  else
+    ts_status="$(tailscale status --json 2>/dev/null || true)"
+  fi
+  if [[ -n "${HL_RECONCILE_TS_SERVE_FILE:-}" ]]; then
+    if ! ts_serve="$(cat "$HL_RECONCILE_TS_SERVE_FILE")"; then ts_serve=""; fi
+  else
+    ts_serve="$(tailscale serve status --json 2>/dev/null || true)"
+  fi
+  if ! jq -e '.Self.CapMap | objects' >/dev/null 2>&1 <<<"$ts_status" || ! jq -e '.Services | objects' >/dev/null 2>&1 <<<"$ts_serve"; then
+    record_preview named-service-inventory tailscale UNAVAILABLE "Tailscale status and Serve inventories are incomplete"
+    unavailable_count=$((unavailable_count + 1))
+  else
+    live_services="$(
+      {
+        jq -r '(.Self.CapMap["service-host"] // [])[]? | keys[]? | select(startswith("svc:")) | sub("^svc:"; "")' <<<"$ts_status"
+        jq -r '.Services // {} | keys[]? | select(startswith("svc:")) | sub("^svc:"; "")' <<<"$ts_serve"
+      } | sort -u
+    )"
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      if ! grep -Fqx "$name" <<<"$desired_services"; then
+        record_preview named-service "$name" STALE "present in live Tailscale metadata but absent from services.tsv"
+        stale_count=$((stale_count + 1))
+      fi
+    done <<<"$live_services"
+  fi
+
+  systemd_rows=""
+  if [[ -n "${HL_RECONCILE_SYSTEMD_FILE:-}" ]]; then
+    if ! systemd_rows="$(cat "$HL_RECONCILE_SYSTEMD_FILE")"; then systemd_rows=""; fi
+  elif ! systemd_rows="$(sudo -n systemctl list-unit-files 'homelab-*' --no-legend 2>/dev/null)"; then
+    systemd_rows=""
+    record_preview scheduler-inventory systemd UNAVAILABLE "systemd unit inventory failed; refusing to infer ownership"
+    unavailable_count=$((unavailable_count + 1))
+  fi
+  while IFS=$' \t' read -r unit state _; do
+    [[ -n "$unit" ]] || continue
+    if [[ "$unit" != homelab-* ]]; then
+      record_preview scheduler "$unit" UNMANAGED "outside the repository-owned homelab unit namespace"
+      unmanaged_count=$((unmanaged_count + 1))
+    elif [[ ! -f "$SYSTEMD_UNITS_DIR/$unit" ]]; then
+      record_preview scheduler "$unit" STALE "owned homelab unit is absent from the repository"
+      stale_count=$((stale_count + 1))
+    fi
+  done <<<"$systemd_rows"
+
+  if [[ -n "${HL_RECONCILE_MONITORS_FILE:-}" ]]; then
+    if ! monitor_rows="$(cat "$HL_RECONCILE_MONITORS_FILE")"; then
+      monitor_rows=""
+      record_preview monitor-inventory "$HL_RECONCILE_MONITORS_FILE" UNAVAILABLE "could not read injected monitor inventory"
+      unavailable_count=$((unavailable_count + 1))
+    fi
+  elif ! monitor_rows="$(sqlite3 "$KUMA_DB" 'SELECT name FROM monitor WHERE active = 1 ORDER BY name;' 2>/dev/null)"; then
+    monitor_rows=""
+    record_preview monitor-inventory "$KUMA_DB" UNAVAILABLE "Uptime Kuma active monitor query failed"
+    unavailable_count=$((unavailable_count + 1))
+  fi
+  if [[ "$monitor_roster_ok" -eq 1 && ( -n "$monitor_rows" || -n "${HL_RECONCILE_MONITORS_FILE:-}" ) ]]; then
+    while IFS= read -r monitor; do
+      [[ -n "$monitor" ]] || continue
+      if grep -Fqx "$monitor" <<<"$desired_monitors"; then
+        continue
+      elif grep -Fqx "$monitor" <<<"$managed_monitors"; then
+        record_preview monitor "$monitor" STALE "managed by the repository seed but absent from active desired monitors"
+        stale_count=$((stale_count + 1))
+      else
+        record_preview monitor "$monitor" UNMANAGED "no repository seed ownership metadata"
+        unmanaged_count=$((unmanaged_count + 1))
+      fi
+    done <<<"$monitor_rows"
+  fi
+
+  if [[ "$JSON" -eq 1 ]]; then
+    jq -n --argjson resources "$PREVIEW_ROWS" --argjson stale "$stale_count" \
+      --argjson unmanaged "$unmanaged_count" --argjson unavailable "$unavailable_count" \
+      '{mode:"read-only-stale-resource-preview",read_only:true,resources:$resources,stale_count:$stale,unmanaged_count:$unmanaged,unavailable_count:$unavailable}'
+  else
+    printf 'Preview summary: %d stale, %d unmanaged, %d unavailable; no resources were changed.\n' \
+      "$stale_count" "$unmanaged_count" "$unavailable_count"
+  fi
+  [[ "$unavailable_count" -eq 0 ]]
+}
+
+if [[ "$PRUNE" -eq 1 ]]; then
+  [[ "$CHECK_ONLY" -eq 0 && "$RUNTIME" -eq 0 && -z "$TARGET_APP" && -z "$FROM_COMMIT" && -z "$TO_COMMIT" && "$AUTO_MODE" -eq 0 ]] || {
+    echo "--prune is a standalone read-only preview and cannot be combined with app or commit-range reconciliation" >&2
+    exit 2
+  }
+  preview_stale_resources
+  exit $?
+fi
+[[ "$JSON" -eq 0 ]] || { echo "--json requires --prune" >&2; exit 2; }
+
+if [[ "$RUNTIME" -eq 1 ]]; then
+  [[ -z "$FROM_COMMIT" && -z "$TO_COMMIT" && "$AUTO_MODE" -eq 0 ]] || {
+    echo "--runtime is a read-only health report and cannot be combined with --auto, --from or --to" >&2
+    exit 2
+  }
+  [[ "$DRY_RUN" -eq 0 && "$NO_WAIT" -eq 0 && "$ALLOW_DIRTY" -eq 0 ]] || {
+    echo "--runtime is a read-only health report and cannot be combined with the deploy-only options (--dry-run, --no-wait, --allow-dirty)" >&2
+    exit 2
+  }
+fi
+
+if [[ -n "$FROM_COMMIT" || -n "$TO_COMMIT" ]]; then
+  [[ -n "$FROM_COMMIT" && -n "$TO_COMMIT" ]] || { echo "--from and --to must be used together" >&2; exit 2; }
+  [[ -z "$TARGET_APP" ]] || { echo "A commit range cannot be combined with an app argument" >&2; exit 2; }
+  git -C "$ROOT" rev-parse --verify "${FROM_COMMIT}^{commit}" >/dev/null 2>&1 || { echo "Unknown --from commit: $FROM_COMMIT" >&2; exit 2; }
+  git -C "$ROOT" rev-parse --verify "${TO_COMMIT}^{commit}" >/dev/null 2>&1 || { echo "Unknown --to commit: $TO_COMMIT" >&2; exit 2; }
+  git -C "$ROOT" merge-base --is-ancestor "$FROM_COMMIT" "$TO_COMMIT" || { echo "--from must be an ancestor of --to" >&2; exit 2; }
+elif [[ "$AUTO_MODE" -eq 1 ]]; then
+  echo "--auto requires --from and --to" >&2
+  exit 2
+fi
+if [[ "$AUTO_MODE" -eq 1 ]]; then
+  [[ -f "$AUTO_DEPLOY_FILE" ]] || { echo "Missing auto-deploy allowlist: $AUTO_DEPLOY_FILE" >&2; exit 1; }
+  resolved_to="$(git -C "$ROOT" rev-parse "${TO_COMMIT}^{commit}")"
+  current_head="$(git -C "$ROOT" rev-parse HEAD)"
+  [[ "$resolved_to" == "$current_head" ]] || { echo "--auto requires --to to match the current HEAD" >&2; exit 2; }
+fi
+
+changed_apps_in_range() {
+  local path app relative seen_app candidate
+  local seen=()
+  while IFS= read -r path; do
+    [[ "$path" == apps/*/* ]] || continue
+    app="${path#apps/}"
+    app="${app%%/*}"
+    relative="${path#apps/$app/}"
+    is_managed "$app" || continue
+    hl_path_is_deployment_relevant "$ROOT" "$app" "$relative" || continue
+    seen_app=false
+    for candidate in "${seen[@]:-}"; do
+      [[ "$candidate" == "$app" ]] && seen_app=true
+    done
+    if [[ "$seen_app" == false ]]; then
+      printf '%s\n' "$app"
+      seen+=("$app")
+    fi
+  done < <(git -C "$ROOT" diff --name-only --diff-filter=ACMRTD "$FROM_COMMIT" "$TO_COMMIT" -- apps)
+}
+
+app_needs_reconciliation() {
+  local app="$1"
+  local current_compose="$ROOT/apps/$app/compose.yaml"
+  local deployed_compose deployed_json
+  deployed_compose="$(hl_deployment_snapshot "$app" "$RUNTIME_ROOT")"
+  deployed_json="$(hl_deployment_record "$app" "$RUNTIME_ROOT")"
+
+  # Missing compose definition in repo is an error handled by deploy
+  [[ -f "$current_compose" ]] || return 0
+
+  # If never deployed, it needs reconciliation
+  if [[ ! -f "$deployed_compose" ]]; then
+    return 0
+  fi
+
+  # Check if compose.yaml content changed
+  if ! cmp -s "$current_compose" "$deployed_compose"; then
+    return 0
+  fi
+
+  hl_app_changed_since_deploy "$ROOT" "$app" "$deployed_json"
+}
+
+# --- Runtime container health (read-only) ------------------------------------
+# Configuration reconciliation (app_needs_reconciliation) compares deployment
+# metadata and repository files. It says nothing about whether a container is
+# actually running, so a stopped or unhealthy container still reads as
+# "reconciled". This section measures live Compose state and reports it
+# separately. It is strictly read-only: it never deploys, restarts, stops or
+# scales anything, and it is deliberately not wired into the deploy or --auto
+# paths, so an intentional manual stop or a scaled-to-zero workload cannot
+# trigger a restart.
+# Echo one of HEALTHY|STARTING|UNHEALTHY|RESTARTING|STOPPED|NOT_DEPLOYED|UNKNOWN
+# for a managed app. Classification is scripts/lib/container-health.sh; EMPTY
+# compose ps is STOPPED when a deployment record exists and NOT_DEPLOYED
+# otherwise (#436: deploy-record fact, not a second health classifier).
+runtime_state_of() {
+  local app="$1" state deployed=1 record snapshot
+  record="$(hl_deployment_record "$app" "$RUNTIME_ROOT")"
+  snapshot="$(hl_deployment_snapshot "$app" "$RUNTIME_ROOT")"
+  if [[ ! -f "$record" || ! -f "$snapshot" ]]; then
+    deployed=0
+  fi
+  state="$(hl_container_health_from_docker "$app" "$ROOT")"
+  hl_container_health_present "$state" "$deployed"
+}
+
+# Print the runtime-health view for the selected managed apps. Returns 3 when a
+# managed app is unhealthy, restarting, stopped or unmeasurable. STARTING is
+# reported but is not an anomaly. NOT DEPLOYED apps are reported for
+# information only (several managed apps are deliberately undeployed, and an
+# undeployed app already shows up as configuration drift). Never mutates
+# anything.
+report_runtime_health() {
+  local app state healthy=0 starting=0 unhealthy=0 restarting=0 stopped=0 undeployed=0 unknown=0 anomalies=0
+  printf 'Runtime container health (read-only; nothing is deployed, restarted, stopped or scaled):\n'
+  for app in ${apps[@]+"${apps[@]}"}; do
+    [[ -n "$app" ]] || continue
+    state="$(runtime_state_of "$app")"
+    case "$state" in
+      HEALTHY)
+        healthy=$((healthy + 1))
+        printf 'HEALTHY       %-16s running and healthy (completed one-shot initializers are not anomalies)\n' "$app"
+        ;;
+      STARTING)
+        starting=$((starting + 1))
+        printf 'STARTING      %-16s container health is still starting; inspect: scripts/status %s\n' "$app" "$app"
+        ;;
+      UNHEALTHY)
+        unhealthy=$((unhealthy + 1))
+        anomalies=$((anomalies + 1))
+        printf 'UNHEALTHY     %-16s not healthy, partially down, or a failed one-shot; inspect: scripts/status %s\n' "$app" "$app"
+        ;;
+      RESTARTING)
+        restarting=$((restarting + 1))
+        anomalies=$((anomalies + 1))
+        printf 'RESTARTING    %-16s container is restarting; inspect: scripts/status %s\n' "$app" "$app"
+        ;;
+      STOPPED)
+        stopped=$((stopped + 1))
+        anomalies=$((anomalies + 1))
+        printf 'STOPPED       %-16s deployed but no running container (may be an intentional manual stop or a scaled-to-zero workload); review: scripts/status %s; restart only if unintended: scripts/deploy %s\n' "$app" "$app" "$app"
+        ;;
+      NOT_DEPLOYED)
+        undeployed=$((undeployed + 1))
+        printf 'NOT DEPLOYED  %-16s no deployment recorded; deploy: scripts/deploy %s\n' "$app" "$app"
+        ;;
+      *)
+        unknown=$((unknown + 1))
+        anomalies=$((anomalies + 1))
+        printf 'UNKNOWN       %-16s could not measure container state; check Docker: sudo -n docker info\n' "$app"
+        ;;
+    esac
+  done
+  printf 'Runtime health summary: %d healthy, %d starting, %d unhealthy, %d restarting, %d stopped, %d not deployed, %d unknown.\n' \
+    "$healthy" "$starting" "$unhealthy" "$restarting" "$stopped" "$undeployed" "$unknown"
+  if [[ "$undeployed" -gt 0 ]]; then
+    printf '%d managed app(s) are not deployed; NOT DEPLOYED is informational and is not counted as a runtime anomaly.\n' \
+      "$undeployed"
+  fi
+  if [[ "$anomalies" -gt 0 ]]; then
+    printf 'Runtime anomalies detected (%d). Nothing was deployed, restarted, stopped or scaled; a stopped or\n' "$anomalies"
+    printf 'unhealthy app may be deliberate and is never restarted automatically.\n'
+    return 3
+  fi
+  return 0
+}
+
+if [[ -n "$TARGET_APP" ]]; then
+  is_managed "$TARGET_APP" || { echo "Unknown or unmanaged app: $TARGET_APP" >&2; exit 2; }
+  apps=("$TARGET_APP")
+  app_count=1
+elif [[ -n "$FROM_COMMIT" ]]; then
+  apps=()
+  app_count=0
+  while IFS= read -r app; do
+    if [[ -n "$app" ]]; then
+      apps+=("$app")
+      app_count=$((app_count + 1))
+    fi
+  done < <(changed_apps_in_range)
+else
+  apps=()
+  app_count=0
+  while IFS= read -r app; do
+    if [[ -n "$app" ]]; then
+      apps+=("$app")
+      app_count=$((app_count + 1))
+    fi
+  done < <(managed_apps)
+fi
+
+drifted_apps=()
+manual_apps=()
+drifted_count=0
+manual_count=0
+for app in "${apps[@]-}"; do
+  [[ -n "$app" ]] || continue
+  if [[ "$AUTO_MODE" -eq 1 ]] && ! is_auto_deployable "$app"; then
+    manual_apps+=("$app")
+    manual_count=$((manual_count + 1))
+    continue
+  fi
+  if app_needs_reconciliation "$app"; then
+    drifted_apps+=("$app")
+    drifted_count=$((drifted_count + 1))
+  fi
+done
+
+if [[ "$AUTO_MODE" -eq 1 && "$manual_count" -gt 0 ]]; then
+  echo "Manual approval required for changed apps (${manual_count}):"
+  for app in "${manual_apps[@]-}"; do
+    echo "  - $app"
+  done
+fi
+
+if [[ "$RUNTIME" -eq 1 && "$CHECK_ONLY" -eq 0 ]]; then
+  report_runtime_health
+  exit $?
+fi
+
+if [[ "$CHECK_ONLY" -eq 1 ]]; then
+  config_rc=0
+  if [[ "$drifted_count" -eq 0 && "$manual_count" -eq 0 ]]; then
+    if [[ -n "$FROM_COMMIT" && "$app_count" -eq 0 ]]; then
+      echo "No deployment-relevant managed app changes in ${FROM_COMMIT:0:7}..${TO_COMMIT:0:7}."
+    else
+      echo "Configuration reconciliation: all managed apps match desired state."
+      echo "  (configuration metadata and repository files only; runtime container health is not"
+      echo "   evaluated here. Run 'scripts/reconcile --check --runtime' for live container health.)"
+    fi
+  else
+    config_rc=1
+    echo "Configuration drift detected (configuration metadata and repository files only):"
+    if [[ "$drifted_count" -gt 0 ]]; then
+      echo "Drifted or undeployed apps (${drifted_count}):"
+      for app in "${drifted_apps[@]-}"; do
+        echo "  - $app"
+      done
+    fi
+  fi
+  runtime_rc=0
+  if [[ "$RUNTIME" -eq 1 ]]; then
+    report_runtime_health || runtime_rc=$?
+  fi
+  # Configuration drift keeps the established exit code; runtime health only
+  # decides the exit when configuration is clean.
+  if [[ "$config_rc" -ne 0 ]]; then exit "$config_rc"; fi
+  exit "$runtime_rc"
+fi
+
+if [[ "$drifted_count" -eq 0 ]]; then
+  if [[ -n "$FROM_COMMIT" && "$app_count" -eq 0 ]]; then
+    hl_ohai "No deployment-relevant managed app changes in ${FROM_COMMIT:0:7}..${TO_COMMIT:0:7}"
+  elif [[ "$manual_count" -gt 0 ]]; then
+    hl_ohai "No automatically approved apps require reconciliation"
+  else
+    hl_ohai "All apps are up to date with desired state (no reconciliation needed)"
+  fi
+  exit 0
+fi
+
+hl_oh1 "Reconciling ${drifted_count} app(s): ${drifted_apps[*]}"
+
+deploy_args=()
+deploy_arg_count=0
+if [[ "$DRY_RUN" -eq 1 ]]; then deploy_args+=("--dry-run"); deploy_arg_count=$((deploy_arg_count + 1)); fi
+if [[ "$NO_WAIT" -eq 1 ]]; then deploy_args+=("--no-wait"); deploy_arg_count=$((deploy_arg_count + 1)); fi
+if [[ "$ALLOW_DIRTY" -eq 1 ]]; then deploy_args+=("--allow-dirty"); deploy_arg_count=$((deploy_arg_count + 1)); fi
+
+reconcile_failed=0
+# One deploy invocation so hookless stateful apps share this batch's recovery
+# point (#561). scripts/deploy continues after a per-app failure, matching the
+# previous per-app loop.
+if [[ "$deploy_arg_count" -eq 0 ]]; then
+  deploy_command=("$DEPLOY_COMMAND" "${drifted_apps[@]}")
+else
+  deploy_command=("$DEPLOY_COMMAND" "${deploy_args[@]}" "${drifted_apps[@]}")
+fi
+deploy_log="$(mktemp)"
+set +e
+"${deploy_command[@]}" 2>&1 | tee "$deploy_log"
+deploy_rc="${PIPESTATUS[0]}"
+set -e
+if [[ "$deploy_rc" -ne 0 ]]; then
+  failed_apps="$(sed -n 's/.*Failed apps:[[:space:]]*//p' "$deploy_log" | tail -1)"
+  failed_apps="${failed_apps#,}"
+  failed_apps="${failed_apps#"${failed_apps%%[![:space:],]*}"}"
+  failed_apps="${failed_apps//, / }"
+  if [[ -n "$failed_apps" ]]; then
+    hl_onoe "Failed to reconcile: ${failed_apps}"
+  else
+    hl_onoe "Failed to reconcile."
+  fi
+  reconcile_failed=1
+fi
+rm -f "$deploy_log"
+
+exit "$reconcile_failed"

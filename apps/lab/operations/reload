@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Validate nginx configuration and gracefully reload running lab container.
+set -euo pipefail
+
+container_id="$(sudo -n docker ps -q --filter "name=^lab$")"
+if [[ -n "$container_id" ]]; then
+  sudo -n docker exec lab nginx -t
+  sudo -n docker exec lab nginx -s reload
+fi

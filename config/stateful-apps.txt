@@ -1,0 +1,20 @@
+# Managed applications that require a successful backup before deployment.
+# Include an app only when it owns durable user/application state and its
+# APP.md contract names a restore artifact produced by backups/homelab-backup.sh
+# or an executable app backup hook. Caches, logs, and rebuildable runtime state
+# remain outside this gate.
+actual-budget
+beszel
+home-assistant
+homebox
+homebox-companion
+immich
+mealie
+paperless
+pihole
+photos
+qbittorrent
+speedtest-tracker
+upsnap
+uptime-kuma
+vaultwarden
