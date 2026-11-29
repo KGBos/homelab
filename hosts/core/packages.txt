@@ -8,6 +8,7 @@ ethtool
 git
 jq
 postgresql-client
+python3-yaml
 rsync
 samba
 sqlite3
