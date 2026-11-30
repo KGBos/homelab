@@ -648,6 +648,44 @@ HL_RECONCILE_ROOT="$selective_tmp/repo" \
   HL_RECONCILE_DEPLOY="$selective_tmp/fake-deploy" \
   "$ROOT/scripts/reconcile" --auto --from "$selective_docs" --to "$selective_head" >/dev/null
 [[ "$(cat "$selective_tmp/deploy.log")" == alpha ]]
+
+# A recovered range whose endpoints match for beta (changed, then reverted)
+# still reconciles beta when the partial deploy left it on the middle version.
+beta_before="$(cat "$selective_tmp/repo/apps/beta/compose.yaml")"
+printf 'services:\n  beta:\n    image: beta:2\n' >"$selective_tmp/repo/apps/beta/compose.yaml"
+git -C "$selective_tmp/repo" -c user.name=test -c user.email=test@example.com \
+  -c commit.gpgsign=false commit -qam beta-2
+cp "$selective_tmp/repo/apps/beta/compose.yaml" "$selective_tmp/runtime/deployments/beta/compose.yaml"
+printf '%s\n' "$beta_before" >"$selective_tmp/repo/apps/beta/compose.yaml"
+git -C "$selective_tmp/repo" -c user.name=test -c user.email=test@example.com \
+  -c commit.gpgsign=false commit -qam beta-revert
+selective_revert="$(git -C "$selective_tmp/repo" rev-parse HEAD)"
+[[ -z "$(git -C "$selective_tmp/repo" diff --name-only "$selective_head" "$selective_revert")" ]]
+: >"$selective_tmp/deploy.log"
+HL_RECONCILE_ROOT="$selective_tmp/repo" \
+  HL_RUNTIME_ROOT="$selective_tmp/runtime" \
+  HL_RECONCILE_DEPLOY="$selective_tmp/fake-deploy" \
+  "$ROOT/scripts/reconcile" --from "$selective_head" --to "$selective_revert" >/dev/null
+grep -qx beta "$selective_tmp/deploy.log"
+
+# The same, with both the change and the revert made only in merge commits.
+sg() { git -C "$selective_tmp/repo" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false "$@"; }
+merge_with_beta() { # <branch> <beta compose>
+  sg checkout -qb "$1"; printf '%s\n' "$1" >"$selective_tmp/repo/apps/gamma/APP.md"; sg commit -qam "$1"
+  sg checkout -q -; sg merge -q --no-ff --no-commit "$1"
+  printf '%s\n' "$2" >"$selective_tmp/repo/apps/beta/compose.yaml"; sg commit -qam "merge $1"
+}
+merge_with_beta beta-v3 "$(printf 'services:\n  beta:\n    image: beta:3')"
+cp "$selective_tmp/repo/apps/beta/compose.yaml" "$selective_tmp/runtime/deployments/beta/compose.yaml"
+merge_with_beta beta-back "$beta_before"
+selective_merges="$(sg rev-parse HEAD)"
+[[ -z "$(sg diff --name-only "$selective_revert" "$selective_merges" -- apps/beta)" ]]
+: >"$selective_tmp/deploy.log"
+HL_RECONCILE_ROOT="$selective_tmp/repo" \
+  HL_RUNTIME_ROOT="$selective_tmp/runtime" \
+  HL_RECONCILE_DEPLOY="$selective_tmp/fake-deploy" \
+  "$ROOT/scripts/reconcile" --from "$selective_revert" --to "$selective_merges" >/dev/null
+grep -qx beta "$selective_tmp/deploy.log"
 trap - EXIT
 selective_cleanup
 

@@ -36,6 +36,7 @@ SUITES=(
   pihole-snapshot-integrity
   qbittorrent-state-backup
   kuma-monitor-ownership
+  update
 )
 
 JOBS="${HL_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
