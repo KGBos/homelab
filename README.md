@@ -16,30 +16,26 @@ straight from it.
 ### Deploy button
 
 Actions → Deploy → Run workflow (on `master`). The **plan** job lists the
-commits, apps and image changes since the deployment baseline. The **apply**
+commits, apps and image changes since the last successful deploy. The **apply**
 job waits for approval in the `production` environment, then connects to
 Core over Tailscale, fast-forwards to exactly the approved commit, and
 reconciles the auto-deploy apps. qbittorrent and stirling-pdf still deploy by
 hand.
 
-`scripts/update` is then the only thing that moves Core's checkout. It writes
-the range to `/srv/homelab/runtime/git-pull-reconcile-pending` before the
-fast-forward and clears it only after reconcile succeeds, so pressing the button
-again after a failure retries that range. It refuses to run while
-`homelab-git-pull.timer` is active.
+`scripts/update` is the only thing that moves Core's checkout;
+`homelab-git-pull.timer` is disabled and the script refuses to run while it is
+active. It writes the range to `/srv/homelab/runtime/git-pull-reconcile-pending`
+before the fast-forward and clears it only after reconcile succeeds, so pressing
+the button again after a failure retries that range.
 
-Cutover from the timer (once, on Core):
+The plan reads the last successful deploy from GitHub's deployment history for
+`production`. If that history is ever lost, the button refuses to run. Record
+Core's current commit as deployed, then press it again:
 
-1. Run `sudo systemctl disable --now homelab-git-pull.timer`. Wait for any
-   running `homelab-git-pull.service` tick to finish before moving the checkout.
-2. Verify the last successfully deployed commit and record its full SHA.
-   Core's checkout may be ahead of that commit. If Core needs `scripts/update`,
-   fast-forward the checkout once as its owner to the reviewed commit that
-   adds it. Keep the verified deployed SHA as the baseline.
-3. Enter that SHA in **baseline** when running the button until the first
-   button deploy succeeds. Subsequent runs use the last successful button
-   deployment. Core also picks up ranges left pending by the timer or a
-   previous button run, which may extend the planned range.
+```bash
+gh api repos/KGBos/homelab/deployments -f ref=<sha> -f environment=production -F auto_merge=false -F 'required_contexts[]' --jq .id
+gh api repos/KGBos/homelab/deployments/<id>/statuses -f state=success
+```
 
 To deploy without GitHub, run `sudo -n -u <checkout owner> scripts/update
 <sha> <last known deployed sha>` on Core. Finish any pending button
