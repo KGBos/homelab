@@ -61,47 +61,58 @@ Facts on 2026-11-29: Postgres 14.19, database `photos` 8.5 GB, data directory
 kept until the new one is proven, so you need roughly twice its size free.
 
 Run on Core. `$NEW` is the target image, for example
-`ghcr.io/immich-app/postgres:16-vectorchord0.4.3-pgvectors0.2.0`. Each
-multi-stage command runs under `set -o pipefail` and ends by printing `OK`; if a
-step does not print `OK`, stop and roll back.
+`ghcr.io/immich-app/postgres:16-vectorchord0.4.3-pgvectors0.2.0`. The dump and
+restore run as small scripts under `set -euo pipefail` that print `OK` as their
+last line only when every check passed. If a step does not print `OK`, stop and
+use the rollback for that step.
 
 1. **Pause GitOps and close photos to clients.** The timer could otherwise
-   redeploy photos mid-upgrade, and draining `svc:photos` keeps phone backups
-   and browser edits out until the new database passes acceptance:
+   redeploy photos mid-upgrade. Draining `svc:photos` stops new client
+   connections; open ones stay until they close, so wait until Core shows none
+   to the photos gateway port (`127.0.0.1:3129`, photos only):
 
    ```bash
    sudo systemctl stop homelab-git-pull.timer
    sudo tailscale serve drain svc:photos
+   sudo ss -Htn state established '( dport = :3129 )' | wc -l   # repeat until 0
    ```
 
 2. **Back up, and prove the new stamp holds a readable photos dump.** The
-   backup skips photos whenever its database container is stopped, so check:
+   backup skips photos whenever its database container is stopped, so check.
+   The listing is read in full before it is searched:
 
    ```bash
    cd /srv/homelab/infra
    HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/backup run
    stamp=$(sudo sh -c 'ls -1td /srv/data/homelab/backups/automated/*/ | head -1')
    echo "$stamp"   # must be the stamp just written
-   sudo sh -c "set -o pipefail; docker exec -i photos-postgres pg_restore -l < '${stamp}photos-postgres.dump' | grep -q 'dbname: photos'" && echo OK
+   listing=$(sudo sh -c "docker exec -i photos-postgres pg_restore -l < '${stamp}photos-postgres.dump'") \
+     && grep -c 'dbname: photos' <<<"$listing" && echo OK
    df -h /
    ```
 
 3. **Stop the app, record the baseline, and dump everything** (roles and the
    `photos` database). Save the counts; step 7 compares against them. The dump
-   is written to a temporary name and kept only if `pg_dumpall` exited 0 and the
-   file ends with its completion marker:
+   is written to a temporary name and kept only if `pg_dumpall` exited 0,
+   `gzip -t` passes, and the file ends with the completion marker:
 
    ```bash
    cd /srv/homelab/infra/apps/photos
    sudo docker compose stop server
    sudo docker exec photos-postgres psql -U postgres -d photos -Atc \
      'select version(); select count(*) from asset; select count(*) from album; select count(*) from asset_face'
+   sudo bash -s <<'EOF'
+   set -euo pipefail
    dump=/srv/homelab/appdata/photos/pg-upgrade.sql.gz
-   sudo bash -c "set -euo pipefail
-     docker exec photos-postgres pg_dumpall --clean --if-exists -U postgres | gzip > '$dump.tmp'
-     gzip -t '$dump.tmp'
-     gzip -dc '$dump.tmp' | tail -n 5 | grep -q 'PostgreSQL database cluster dump complete'
-     mv '$dump.tmp' '$dump'" && ls -lh "$dump" && echo OK
+   rm -f "$dump.tmp"
+   docker exec photos-postgres pg_dumpall --clean --if-exists -U postgres | gzip > "$dump.tmp"
+   gzip -t "$dump.tmp"
+   tail_lines=$(gzip -dc "$dump.tmp" | tail -n 5)
+   grep -c 'PostgreSQL database cluster dump complete' <<<"$tail_lines" >/dev/null
+   mv "$dump.tmp" "$dump"
+   ls -lh "$dump"
+   echo OK
+   EOF
    ```
 
    Only after `OK`:
@@ -111,11 +122,16 @@ step does not print `OK`, stop and roll back.
    ```
 
 4. **Set the old data aside** (renamed, not deleted) and give the new major an
-   empty directory at the same path, so `compose.yaml` keeps its volume line:
+   empty directory at the same path, so `compose.yaml` keeps its volume line.
+   Each command runs only if the one before succeeded, and the last proves the
+   saved directory is the old cluster:
 
    ```bash
-   sudo mv /srv/homelab/appdata/photos/postgres /srv/homelab/appdata/photos/postgres-14
-   sudo install -d -m 0700 /srv/homelab/appdata/photos/postgres
+   d=/srv/homelab/appdata/photos
+   sudo test ! -e "$d/postgres-14" \
+     && sudo mv "$d/postgres" "$d/postgres-14" \
+     && sudo install -d -m 0700 "$d/postgres" \
+     && sudo cat "$d/postgres-14/PG_VERSION" && echo OK   # must print 14
    ```
 
 5. **Change the image in the repo.** Open a PR that changes only the
@@ -129,29 +145,34 @@ step does not print `OK`, stop and roll back.
 
 6. **Start only the database and restore into it.** The `sed` restores the
    `search_path`, which Immich's extensions need (Immich's documented restore).
-   One verdict covers every stage: `OK` prints only if decompression, `sed`,
-   `docker exec` and `psql` all exited 0 and the log holds no SQL error beyond
-   the two expected ones. The full `psql` output stays in the log:
+   `OK` prints only if every pipeline stage exited 0, the log was scanned
+   successfully, and it holds no SQL error beyond the two expected ones. The
+   full `psql` output stays in `pg-restore.log`:
 
    ```bash
    cd /srv/homelab/infra/apps/photos
    sudo docker compose up -d --wait database
+   sudo bash -s <<'EOF'
+   set -euo pipefail
    dump=/srv/homelab/appdata/photos/pg-upgrade.sql.gz
    log=/srv/homelab/appdata/photos/pg-restore.log
-   sudo bash -c "set -euo pipefail
-     gzip -dc '$dump' \
-       | sed \"s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g\" \
-       | docker exec -i photos-postgres psql -X -U postgres -d postgres > '$log' 2>&1
-     grep -E 'ERROR|FATAL|PANIC' '$log' | sort | uniq -c || true
-     ! grep -E 'ERROR|FATAL|PANIC' '$log' \
-       | grep -vE 'current user cannot be dropped|role \"postgres\" already exists'" \
-     && echo OK
+   gzip -dc "$dump" \
+     | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
+     | docker exec -i photos-postgres psql -X -U postgres -d postgres > "$log" 2>&1
+   # grep exits 1 for "no match" (fine) and 2 for a read error (fails the step).
+   errors=$(grep -E 'ERROR|FATAL|PANIC' "$log") || [ $? -eq 1 ]
+   printf '%s\n' "$errors" | sed '/^$/d' | sort | uniq -c
+   unexpected=$(printf '%s\n' "$errors" | sed '/^$/d' \
+     | grep -vE 'current user cannot be dropped|role "postgres" already exists') || [ $? -eq 1 ]
+   [ -z "$unexpected" ]
+   echo OK
+   EOF
    sudo docker exec photos-postgres vacuumdb -U postgres -d photos --analyze-in-stages
    ```
 
    The two expected errors come from the fresh database already having the
-   `postgres` role. Without `OK`, read the whole log (`sudo less "$log"`) and
-   roll back.
+   `postgres` role. Without `OK`, read the whole log
+   (`sudo less /srv/homelab/appdata/photos/pg-restore.log`) and roll back.
 
 7. **Verify before starting the app.** The version must be the new major and the
    counts must match step 3 exactly:
@@ -162,9 +183,11 @@ step does not print `OK`, stop and roll back.
    ```
 
 8. **Start photos and accept it while it is still closed to clients.**
-   `svc:photos` stays drained, so check through an SSH tunnel from the Mac:
+   `svc:photos` stays drained; confirm again that no client connection is open
+   before starting, and check through an SSH tunnel from the Mac:
 
    ```bash
+   sudo ss -Htn state established '( dport = :3129 )' | wc -l   # must be 0
    cd /srv/homelab/infra
    HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/deploy photos
    curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:2284/api/server/ping
@@ -174,9 +197,11 @@ step does not print `OK`, stop and roll back.
    On the Mac, run `ssh -N -L 2284:127.0.0.1:2284 core` and open
    `http://localhost:2284`. Browse a few albums, run a search, and open a face;
    that is the acceptance test, not the ping. Change nothing while checking.
-   Only after it passes, reopen photos and GitOps:
+   The tunnel goes straight to `:2284`, so the `:3129` count still measures
+   clients only; it must still be 0 when you finish. Only then reopen:
 
    ```bash
+   sudo ss -Htn state established '( dport = :3129 )' | wc -l   # must be 0
    sudo tailscale serve advertise svc:photos
    sudo systemctl start homelab-git-pull.timer
    ```
@@ -187,12 +212,20 @@ step does not print `OK`, stop and roll back.
    sudo rm -rf /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/pg-upgrade.sql.gz /srv/homelab/appdata/photos/pg-restore.log
    ```
 
-**Rollback** (any step from 4 on fails): the old data directory is untouched.
+**Rollback.** Before step 4 nothing has moved: run `scripts/deploy photos`
+(with the lock setting above) to start the old database and app again, then
+reopen as below. From step 4 on, first confirm the saved old cluster exists; if
+it does not, step 4 never moved it, the old cluster is still at `postgres`, and
+you must not move anything:
 
 ```bash
+d=/srv/homelab/appdata/photos
 cd /srv/homelab/infra/apps/photos && sudo docker compose down
-sudo mv /srv/homelab/appdata/photos/postgres /srv/homelab/appdata/photos/postgres-failed
-sudo mv /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/postgres
+sudo test -s "$d/postgres-14/PG_VERSION" \
+  && sudo test ! -e "$d/postgres-failed" \
+  && sudo mv "$d/postgres" "$d/postgres-failed" \
+  && sudo mv "$d/postgres-14" "$d/postgres" \
+  && sudo cat "$d/postgres/PG_VERSION" && echo OK   # must print 14
 ```
 
 Revert the image PR if it merged, `git pull --ff-only` on Core, run
