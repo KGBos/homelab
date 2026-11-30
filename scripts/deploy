@@ -25,7 +25,9 @@ source "$ROOT/scripts/lib/core-apps.sh"
 
 MANAGED_FILE="${HL_MANAGED_FILE:-$ROOT/config/managed-apps.txt}"
 RUNTIME_ROOT="$(hl_runtime_root)"
-WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
+# Long enough for an app's own healthcheck start_period (photos: 10 minutes
+# for upgrade migrations). An app that turns unhealthy still fails at once.
+WAIT_TIMEOUT="${WAIT_TIMEOUT:-660}"
 # HL_QUIET=1: brew-like quieter stages.
 QUIET="${HL_QUIET:-0}"
 DRY_RUN=0 NO_WAIT=0 ALLOW_DIRTY=0 ALL=0
