@@ -287,6 +287,11 @@ These are outside Compose and must hold for connectable seeding:
 
 ## Deploy
 
+qbittorrent is in `config/auto-deploy-apps.txt`, so the Update button
+redeploys it with the other apps when its inputs change. A redeploy restarts
+the container mid-seed. On Core the appdata path has been a real directory since
+the step below was done (checked 2026-11-29), so it is only needed on a fresh host.
+
 Materialize the real appdata directory **first** (replace the legacy symlink,
 copy the preserved state, keep the source) so the bind mount and the mandatory
 pre-deploy snapshot both operate on a real directory — see

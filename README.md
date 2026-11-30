@@ -19,8 +19,7 @@ Actions → Deploy → Run workflow (on `master`). The **plan** job lists the
 commits, apps and image changes since the last successful deploy. The **apply**
 job waits for approval in the `production` environment, then connects to
 Core over Tailscale, fast-forwards to exactly the approved commit, and
-reconciles the auto-deploy apps. qbittorrent and stirling-pdf still deploy by
-hand.
+reconciles the auto-deploy apps. stirling-pdf still deploys by hand.
 
 `scripts/update` is the only thing that moves Core's checkout;
 `homelab-git-pull.timer` is disabled and the script refuses to run while it is
