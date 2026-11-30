@@ -1,0 +1,156 @@
+name: Deploy
+
+# Update button: Actions -> Deploy -> Run workflow (on master).
+# 1. plan:  no secrets, no Core access. Writes changes since the deployment
+#           baseline to the run summary.
+# 2. apply: waits for approval on the `production` environment, joins the
+#           tailnet as an ephemeral tag:ci node, and runs scripts/update on Core
+#           for exactly the commit the plan showed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full SHA of the last known deployed commit (required when no successful button deploy is recorded)
+        type: string
+
+permissions:
+  contents: read
+
+# One deploy at a time. A newer press replaces a run still waiting to start.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      last: ${{ steps.plan.outputs.last }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Summarize the update
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+          SHA: ${{ github.sha }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          set -euo pipefail
+          # Last commit the apply job deployed successfully. GitHub records a
+          # deployment for every apply run; older successes turn "inactive".
+          last=""
+          ids="$(gh api "repos/$REPO/deployments?environment=production&per_page=30" --jq '.[].id')"
+          for id in $ids; do
+            state="$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].state // ""')"
+            if [ "$state" = success ]; then
+              last="$(gh api "repos/$REPO/deployments/$id" --jq .sha)"
+              break
+            fi
+          done
+          last="${last:-$BASELINE}"
+          if [[ ! "$last" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$last" "$SHA"; then
+            echo "::error::A deployment baseline must be a full commit SHA on the target's history. See the Deploy button setup in README.md."
+            exit 1
+          fi
+          echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+          echo "last=$last" >>"$GITHUB_OUTPUT"
+
+          {
+            echo "## Update Core to \`${SHA:0:7}\`"
+            echo ""
+            echo "Core will also reconcile any pending range left by the timer or a previous deploy."
+            echo ""
+            if [ "$last" = "$SHA" ]; then
+              echo "\`${SHA:0:7}\` matches the deployment baseline."
+            else
+              echo "**Full diff:** $SERVER/$REPO/compare/$last...$SHA"
+              echo ""
+              echo "### Commits since \`${last:0:7}\`"
+              git log --format='- %h %s' "$last..$SHA"
+              echo ""
+              # Same classification reconcile uses (fails toward "redeploys").
+              # shellcheck source=/dev/null
+              source scripts/lib/core-apps.sh
+              # shellcheck source=/dev/null
+              source scripts/lib/deployment-relevance.sh
+              redeploy="" manual="" quiet=""
+              for app in $(git diff --name-only "$last" "$SHA" -- apps | awk -F/ 'NF>2 {print $2}' | sort -u); do
+                mapfile -t paths < <(hl_app_diff_paths "$PWD" "$app" "$last" "$SHA")
+                if ! hl_roster_has config/managed-apps.txt "$app" \
+                  || ! hl_any_path_is_deployment_relevant "$PWD" "$app" "${paths[@]}"; then
+                  quiet+="${quiet:+, }$app"
+                elif hl_roster_has config/auto-deploy-apps.txt "$app"; then
+                  redeploy+="${redeploy:+, }$app"
+                else
+                  manual+="${manual:+, }$app"
+                fi
+              done
+              echo "### Apps"
+              echo "- **Redeploys:** ${redeploy:-none}"
+              [ -z "$manual" ] || echo "- **Changed but manual-only (not deployed by the button):** $manual"
+              [ -z "$quiet" ] || echo "- **Docs or other non-deploy files only:** $quiet"
+              images="$(git diff -U0 "$last" "$SHA" -- 'apps/*/compose.yaml' \
+                | grep -E '^[-+][[:space:]]*image:' | sed -E 's/@sha256:[0-9a-f]+//; s/^([-+])[[:space:]]*/\1 /' || true)"
+              if [ -n "$images" ]; then
+                echo ""
+                echo "### Image changes"
+                echo '```diff'
+                printf '%s\n' "$images"
+                echo '```'
+              fi
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  apply:
+    name: apply
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Configure in Settings -> Environments: required reviewer, deployment
+    # branch master only, and the secrets below. Nothing here runs before
+    # approval.
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # Tailscale workload identity federation (no stored key)
+    steps:
+      - name: Join the tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: ${{ secrets.CORE_HOST }}
+      - name: Update Core
+        env:
+          CORE_HOST: ${{ secrets.CORE_HOST }}
+          CORE_SSH_USER: ${{ secrets.CORE_SSH_USER }}
+          CORE_CHECKOUT_USER: ${{ secrets.CORE_CHECKOUT_USER }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          LAST: ${{ needs.plan.outputs.last }}
+        run: |
+          set -euo pipefail
+          for v in CORE_HOST CORE_SSH_USER CORE_CHECKOUT_USER; do
+            [ -n "${!v}" ] || { echo "::error::Missing production environment secret $v"; exit 1; }
+          done
+          rc=0
+          ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
+            "$CORE_SSH_USER@$CORE_HOST" \
+            sudo -n -u "$CORE_CHECKOUT_USER" /srv/homelab/infra/scripts/update "$SHA" "${LAST:?Missing deployment baseline}" || rc=$?
+          case "$rc" in
+            0) echo "- Deployed \`${SHA:0:7}\`" >>"$GITHUB_STEP_SUMMARY" ;;
+            75) echo "::error::Another deploy holds Core's mutator lock. Run the workflow again in a few minutes."; exit 75 ;;
+            *) echo "::error::Update failed (exit $rc). Nothing newer than ${SHA:0:7} was deployed; see the log above."; exit "$rc" ;;
+          esac
