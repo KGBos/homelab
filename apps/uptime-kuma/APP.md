@@ -46,8 +46,8 @@ Ownership inventory: [`owned-monitors.txt`](owned-monitors.txt) (`name|desired` 
 
 Seed script: `seed-monitors.sh` (idempotent by monitor name). Interval 60s. HTTP timeout 48s; host ping timeout 10s / 1 retry (do not leave timeout at 0 — Kuma mis-scales it and ping checks hang on down hosts).
 
-- Loopback: Actual Budget, Vaultwarden, Paperless, Homebox, Homebox Companion, Homepage, Beszel, UpSnap, Immich, Open WebUI, LiteLLM, Pi-hole, Pi-hole DNS, Dograh UI/API, LiveKit UI/SFU, qBittorrent, Uptime Kuma, Cockpit
-- Public Tailscale HTTPS: same apps via `*.tailnet.example` (Dograh UI + `/api` health; LiveKit UI via `svc:livekit-voice`; LiveKit SFU via `core:8443` Serve)
+- Loopback: Actual Budget, Vaultwarden, Paperless, Homebox, Homebox Companion, Homepage, Beszel, UpSnap, Immich, Photos, Stirling PDF, Mealie, Home Assistant, Scrutiny, Pi-hole, Pi-hole DNS, qBittorrent, Lab, LibreSpeed, OpenSpeedTest, Speedtest Tracker, Uptime Kuma, Cockpit
+- Public Tailscale HTTPS: the same apps via `*.tailnet.example` (not Scrutiny, Pi-hole DNS or Cockpit)
 - GPU workers: ComfyUI Colossus / Mainframe via `comfyui-*.tailnet.example/system_stats`
 - Photos ML Mainframe: the Immich machine-learning worker photos uses (`HL_PHOTOS_ML_URL`), via `mainframe.tailnet.example:8450/ping`. It was down unnoticed from 2026-10-30 to 2026-11-30; without it, photos smart search and face detection stop.
 - Hosts (ICMP ping over Tailscale MagicDNS): Nexus, Core, Mainframe, Colossus
