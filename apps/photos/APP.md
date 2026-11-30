@@ -61,34 +61,52 @@ Facts on 2026-11-29: Postgres 14.19, database `photos` 8.5 GB, data directory
 kept until the new one is proven, so you need roughly twice its size free.
 
 Run on Core. `$NEW` is the target image, for example
-`ghcr.io/immich-app/postgres:16-vectorchord0.4.3-pgvectors0.2.0`.
+`ghcr.io/immich-app/postgres:16-vectorchord0.4.3-pgvectors0.2.0`. Each
+multi-stage command runs under `set -o pipefail` and ends by printing `OK`; if a
+step does not print `OK`, stop and roll back.
 
-1. **Pause GitOps** so the 5-minute pull cannot redeploy photos mid-upgrade:
+1. **Pause GitOps and close photos to clients.** The timer could otherwise
+   redeploy photos mid-upgrade, and draining `svc:photos` keeps phone backups
+   and browser edits out until the new database passes acceptance:
 
    ```bash
    sudo systemctl stop homelab-git-pull.timer
+   sudo tailscale serve drain svc:photos
    ```
 
-2. **Back up.** `scripts/backup run` is the restorable copy; the dump in
-   step 3 is the one you restore from.
+2. **Back up, and prove the new stamp holds a readable photos dump.** The
+   backup skips photos whenever its database container is stopped, so check:
 
    ```bash
    cd /srv/homelab/infra
    HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/backup run
+   stamp=$(sudo sh -c 'ls -1td /srv/data/homelab/backups/automated/*/ | head -1')
+   echo "$stamp"   # must be the stamp just written
+   sudo sh -c "set -o pipefail; docker exec -i photos-postgres pg_restore -l < '${stamp}photos-postgres.dump' | grep -q 'dbname: photos'" && echo OK
    df -h /
    ```
 
 3. **Stop the app, record the baseline, and dump everything** (roles and the
-   `photos` database). Save the counts; step 7 compares against them.
+   `photos` database). Save the counts; step 7 compares against them. The dump
+   is written to a temporary name and kept only if `pg_dumpall` exited 0 and the
+   file ends with its completion marker:
 
    ```bash
    cd /srv/homelab/infra/apps/photos
    sudo docker compose stop server
    sudo docker exec photos-postgres psql -U postgres -d photos -Atc \
      'select version(); select count(*) from asset; select count(*) from album; select count(*) from asset_face'
-   sudo docker exec photos-postgres pg_dumpall --clean --if-exists -U postgres \
-     | gzip | sudo tee /srv/homelab/appdata/photos/pg-upgrade.sql.gz >/dev/null
-   sudo gzip -t /srv/homelab/appdata/photos/pg-upgrade.sql.gz && ls -lh /srv/homelab/appdata/photos/pg-upgrade.sql.gz
+   dump=/srv/homelab/appdata/photos/pg-upgrade.sql.gz
+   sudo bash -c "set -euo pipefail
+     docker exec photos-postgres pg_dumpall --clean --if-exists -U postgres | gzip > '$dump.tmp'
+     gzip -t '$dump.tmp'
+     gzip -dc '$dump.tmp' | tail -n 5 | grep -q 'PostgreSQL database cluster dump complete'
+     mv '$dump.tmp' '$dump'" && ls -lh "$dump" && echo OK
+   ```
+
+   Only after `OK`:
+
+   ```bash
    sudo docker compose down
    ```
 
@@ -110,20 +128,29 @@ Run on Core. `$NEW` is the target image, for example
    ```
 
 6. **Start only the database and restore into it.** The `sed` restores the
-   `search_path`, which Immich's extensions need (Immich's documented restore):
+   `search_path`, which Immich's extensions need (Immich's documented restore).
+   One verdict covers every stage: `OK` prints only if decompression, `sed`,
+   `docker exec` and `psql` all exited 0 and the log holds no SQL error beyond
+   the two expected ones. The full `psql` output stays in the log:
 
    ```bash
    cd /srv/homelab/infra/apps/photos
    sudo docker compose up -d --wait database
-   sudo gunzip --stdout /srv/homelab/appdata/photos/pg-upgrade.sql.gz \
-     | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
-     | sudo docker exec -i photos-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=0 2>&1 \
-     | grep -E 'ERROR|FATAL' | sort | uniq -c
+   dump=/srv/homelab/appdata/photos/pg-upgrade.sql.gz
+   log=/srv/homelab/appdata/photos/pg-restore.log
+   sudo bash -c "set -euo pipefail
+     gzip -dc '$dump' \
+       | sed \"s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g\" \
+       | docker exec -i photos-postgres psql -X -U postgres -d postgres > '$log' 2>&1
+     grep -E 'ERROR|FATAL|PANIC' '$log' | sort | uniq -c || true
+     ! grep -E 'ERROR|FATAL|PANIC' '$log' \
+       | grep -vE 'current user cannot be dropped|role \"postgres\" already exists'" \
+     && echo OK
    sudo docker exec photos-postgres vacuumdb -U postgres -d photos --analyze-in-stages
    ```
 
-   Expect only `current user cannot be dropped` and `role "postgres" already
-   exists`: the fresh database already has that role. Anything else, stop and
+   The two expected errors come from the fresh database already having the
+   `postgres` role. Without `OK`, read the whole log (`sudo less "$log"`) and
    roll back.
 
 7. **Verify before starting the app.** The version must be the new major and the
@@ -134,23 +161,30 @@ Run on Core. `$NEW` is the target image, for example
      'select version(); select count(*) from asset; select count(*) from album; select count(*) from asset_face; select extname, extversion from pg_extension'
    ```
 
-8. **Start photos and check it end to end:**
+8. **Start photos and accept it while it is still closed to clients.**
+   `svc:photos` stays drained, so check through an SSH tunnel from the Mac:
 
    ```bash
    cd /srv/homelab/infra
    HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/deploy photos
    curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:2284/api/server/ping
    HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/reconcile --check
-   sudo systemctl start homelab-git-pull.timer
    ```
 
-   Then open `https://photos.tailnet.example`, browse a few albums, run a
-   search, and open a face. That is the acceptance test, not the ping.
+   On the Mac, run `ssh -N -L 2284:127.0.0.1:2284 core` and open
+   `http://localhost:2284`. Browse a few albums, run a search, and open a face;
+   that is the acceptance test, not the ping. Change nothing while checking.
+   Only after it passes, reopen photos and GitOps:
+
+   ```bash
+   sudo tailscale serve advertise svc:photos
+   sudo systemctl start homelab-git-pull.timer
+   ```
 
 9. **Clean up after a week of normal use:**
 
    ```bash
-   sudo rm -rf /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/pg-upgrade.sql.gz
+   sudo rm -rf /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/pg-upgrade.sql.gz /srv/homelab/appdata/photos/pg-restore.log
    ```
 
 **Rollback** (any step from 4 on fails): the old data directory is untouched.
@@ -162,7 +196,15 @@ sudo mv /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/post
 ```
 
 Revert the image PR if it merged, `git pull --ff-only` on Core, run
-`scripts/deploy photos` with the lock setting above, and restart the timer.
+`scripts/deploy photos` with the lock setting above, then reopen with
+`sudo tailscale serve advertise svc:photos` and restart the timer.
+
+A rollback before step 8 reopens photos loses nothing, because clients were
+drained throughout. A rollback after reopening drops database changes made
+since then (new uploads' records, albums, edits), which stay only in
+`postgres-failed`. Uploaded files remain under `/srv/vault/photos/media`, and
+the Immich phone app re-uploads any asset the server no longer knows about on
+its next backup; album or metadata edits from that window have to be redone.
 
 ## Machine learning
 
