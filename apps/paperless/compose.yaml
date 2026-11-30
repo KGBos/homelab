@@ -71,6 +71,9 @@ services:
       PAPERLESS_DBNAME: paperless
       PAPERLESS_DBUSER: paperless
       PAPERLESS_URL: https://paperless.${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}
+      # 3.5.0+ accepts only localhost and the PAPERLESS_URL host once that is set.
+      # Uptime Kuma, the Homepage siteMonitor and APP.md verify probe 127.0.0.1:8010.
+      PAPERLESS_ALLOWED_HOSTS: 127.0.0.1
       PAPERLESS_TIME_ZONE: America/Los_Angeles
       PAPERLESS_OCR_LANGUAGE: eng
       PAPERLESS_TIKA_ENABLED: "1"
