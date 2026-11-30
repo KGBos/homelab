@@ -144,15 +144,33 @@ use the rollback for that step.
 
 4. **Set the old data aside** (renamed, not deleted) and give the new major an
    empty directory at the same path, so `compose.yaml` keeps its volume line.
-   Each command runs only if the one before succeeded, and the last proves the
-   saved directory is the old cluster:
+   The script first runs the same safety gates as the rollback: GitOps paused
+   and no photos container running, each confirmed by a query that succeeded.
+   It then refuses to overwrite an existing `postgres-14` and prints `OK` only
+   when the saved directory is the Postgres 14 cluster:
 
    ```bash
+   sudo bash -s <<'EOF'
+   set -euo pipefail
    d=/srv/homelab/appdata/photos
-   sudo test ! -e "$d/postgres-14" \
-     && sudo mv "$d/postgres" "$d/postgres-14" \
-     && sudo install -d -m 0700 "$d/postgres" \
-     && sudo cat "$d/postgres-14/PG_VERSION" && echo OK   # must print 14
+   # Safety gates. Each query's result is captured first, so a failed query
+   # stops the script (set -e) instead of reading as "nothing running".
+   timer=$(systemctl show -p ActiveState --value homelab-git-pull.timer)
+   [ "$timer" = inactive ] || { echo "GitOps timer is '$timer': run step 1's pause script first"; exit 1; }
+   svc=$(systemctl show -p ActiveState --value homelab-git-pull.service)
+   case "$svc" in
+     inactive|failed) ;;
+     *) echo "homelab-git-pull.service is '$svc': run step 1's pause script first"; exit 1 ;;
+   esac
+   ids=$(docker ps -q --filter label=com.docker.compose.project=photos)
+   [ -z "$ids" ] || { echo "photos containers still running: $ids"; exit 1; }
+   [ ! -e "$d/postgres-14" ]
+   [ "$(cat "$d/postgres/PG_VERSION")" = 14 ]
+   mv "$d/postgres" "$d/postgres-14"
+   install -d -m 0700 "$d/postgres"
+   [ "$(cat "$d/postgres-14/PG_VERSION")" = 14 ]
+   echo OK
+   EOF
    ```
 
 5. **Change the image in the repo.** Open a PR that changes only the
@@ -242,8 +260,9 @@ reopen as below. From step 4 on:
    restarted in step 8, and a pull must not redeploy photos mid-rollback.
 2. Stop the stack and put the old cluster back. The two are one chained
    command, so nothing moves unless `docker compose down` succeeded, and the
-   script itself refuses to run while GitOps is active or any photos container
-   still runs. It handles every state step 4 can leave: old cluster never
+   script repeats step 4's safety gates: it refuses to run unless the timer
+   reads `inactive`, the pull service `inactive` or `failed`, and a successful
+   container query finds no photos container. It handles every state step 4 can leave: old cluster never
    moved (nothing to do), moved with no replacement directory yet, or moved
    with a replacement or failed new cluster in place (renamed to
    `postgres-failed`). It prints `OK` only when `postgres` holds the Postgres 14
@@ -253,13 +272,17 @@ reopen as below. From step 4 on:
 cd /srv/homelab/infra/apps/photos && sudo docker compose down && sudo bash -s <<'EOF'
 set -euo pipefail
 d=/srv/homelab/appdata/photos
-# A negated command (`! cmd`) never trips set -e, so each gate exits explicitly.
-if systemctl is-active -q homelab-git-pull.timer; then echo "GitOps timer active: run step 1's pause script first"; exit 1; fi
-case "$(systemctl show -p ActiveState --value homelab-git-pull.service)" in
+# Safety gates. Each query's result is captured first, so a failed query
+# stops the script (set -e) instead of reading as "nothing running".
+timer=$(systemctl show -p ActiveState --value homelab-git-pull.timer)
+[ "$timer" = inactive ] || { echo "GitOps timer is '$timer': run step 1's pause script first"; exit 1; }
+svc=$(systemctl show -p ActiveState --value homelab-git-pull.service)
+case "$svc" in
   inactive|failed) ;;
-  *) echo "homelab-git-pull.service still running: run step 1's pause script first"; exit 1 ;;
+  *) echo "homelab-git-pull.service is '$svc': run step 1's pause script first"; exit 1 ;;
 esac
-if [ -n "$(docker ps -q --filter label=com.docker.compose.project=photos)" ]; then echo "photos containers still running"; exit 1; fi
+ids=$(docker ps -q --filter label=com.docker.compose.project=photos)
+[ -z "$ids" ] || { echo "photos containers still running: $ids"; exit 1; }
 if [ ! -e "$d/postgres-14" ]; then
   echo "postgres-14 absent: step 4 never moved the old cluster"
 else
