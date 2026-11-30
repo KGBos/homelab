@@ -330,6 +330,16 @@ for hl_probe_fallback in "" 1; do
   grep -Fq "permission/path error, not lock contention" <<<"$out"
 done
 
+# Default lock path: an explicit HL_MUTATOR_LOCK wins; otherwise Core's runtime
+# dir (shared with the git-pull service) when it exists; otherwise TMPDIR.
+lock_default_tmp="$(mktemp -d)"
+mkdir "$lock_default_tmp/runtime"
+lock_path_of() { env -u HL_MUTATOR_LOCK "$@" bash -c 'source "$0/scripts/lib/lock.sh"; hl_mutator_lock_path' "$ROOT"; }
+[[ "$(lock_path_of HL_CORE_RUNTIME_DIR="$lock_default_tmp/runtime" TMPDIR="$lock_default_tmp")" == "$lock_default_tmp/runtime/hl-mutator.lock" ]]
+[[ "$(lock_path_of HL_CORE_RUNTIME_DIR="$lock_default_tmp/missing" TMPDIR="$lock_default_tmp")" == "$lock_default_tmp/hl-mutator.lock" ]]
+[[ "$(lock_path_of HL_MUTATOR_LOCK="$lock_default_tmp/explicit.lock" HL_CORE_RUNTIME_DIR="$lock_default_tmp/runtime")" == "$lock_default_tmp/explicit.lock" ]]
+rm -rf "$lock_default_tmp"
+
 # Existing lock owners must preserve path errors instead of rewriting them
 # as ordinary contention.
 set +e

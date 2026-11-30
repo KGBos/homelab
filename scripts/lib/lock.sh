@@ -21,8 +21,19 @@
 # reopened fd, or a mkdir against the parent's live PID marker, would
 # otherwise deadlock the very auto-deploy the lock is meant to serialize.
 
+# Core's shared lock lives in /srv/homelab/runtime, which the git-pull service
+# also uses, so a deploy run by hand serializes with the timer without any
+# setting. Elsewhere (dev machines, CI) it falls back to TMPDIR.
+HL_CORE_RUNTIME_DIR="${HL_CORE_RUNTIME_DIR:-/srv/homelab/runtime}"
+
 hl_mutator_lock_path() {
-  printf '%s\n' "${HL_MUTATOR_LOCK:-${TMPDIR:-/tmp}/hl-mutator.lock}"
+  if [[ -n "${HL_MUTATOR_LOCK:-}" ]]; then
+    printf '%s\n' "$HL_MUTATOR_LOCK"
+  elif [[ -d "$HL_CORE_RUNTIME_DIR" ]]; then
+    printf '%s\n' "$HL_CORE_RUNTIME_DIR/hl-mutator.lock"
+  else
+    printf '%s\n' "${TMPDIR:-/tmp}/hl-mutator.lock"
+  fi
 }
 
 hl_report_mutator_lock_failure() {
