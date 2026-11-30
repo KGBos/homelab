@@ -67,14 +67,30 @@ last line only when every check passed. If a step does not print `OK`, stop and
 use the rollback for that step.
 
 1. **Pause GitOps and close photos to clients.** The timer could otherwise
-   redeploy photos mid-upgrade. Draining `svc:photos` stops new client
+   redeploy photos mid-upgrade, and stopping it does not stop a pull that is
+   already running (`homelab-git-pull.service` may run for up to an hour), so
+   the **pause script** waits for the service to finish. It is safe to repeat
+   and the rollback runs it again. Draining `svc:photos` then stops new client
    connections; open ones stay until they close. The second command is the
    **client check** used again in step 8: it prints `OK` only if the socket
    query succeeded and found no established connection to the photos gateway
    port (`127.0.0.1:3129`, photos only). Repeat it until it prints `OK`:
 
    ```bash
-   sudo systemctl stop homelab-git-pull.timer && sudo tailscale serve drain svc:photos && echo OK
+   sudo bash -s <<'EOF'
+   set -euo pipefail
+   systemctl stop homelab-git-pull.timer
+   while :; do
+     s=$(systemctl show -p ActiveState --value homelab-git-pull.service)
+     case "$s" in
+       inactive|failed) break ;;
+       activating|active|deactivating|reloading) echo "homelab-git-pull.service $s; waiting"; sleep 10 ;;
+       *) echo "unexpected state: $s"; exit 1 ;;
+     esac
+   done
+   tailscale serve drain svc:photos
+   echo OK
+   EOF
    out=$(sudo ss -Htn state established '( dport = :3129 )') && [ -z "$out" ] && echo OK
    ```
 
@@ -220,18 +236,30 @@ use the rollback for that step.
 
 **Rollback.** Before step 4 nothing has moved: run `scripts/deploy photos`
 (with the lock setting above) to start the old database and app again, then
-reopen as below. From step 4 on, stop the stack and put the old cluster back.
-The script handles every state step 4 can leave: old cluster never moved
-(nothing to do), moved with no replacement directory yet, or moved with a
-replacement or failed new cluster in place (renamed to `postgres-failed`). It
-prints `OK` only when `postgres` holds the Postgres 14 cluster; do not start
-anything until it does:
+reopen as below. From step 4 on:
+
+1. Run step 1's pause script again and wait for `OK`. GitOps may have been
+   restarted in step 8, and a pull must not redeploy photos mid-rollback.
+2. Stop the stack and put the old cluster back. The two are one chained
+   command, so nothing moves unless `docker compose down` succeeded, and the
+   script itself refuses to run while GitOps is active or any photos container
+   still runs. It handles every state step 4 can leave: old cluster never
+   moved (nothing to do), moved with no replacement directory yet, or moved
+   with a replacement or failed new cluster in place (renamed to
+   `postgres-failed`). It prints `OK` only when `postgres` holds the Postgres 14
+   cluster; do not start anything until it does:
 
 ```bash
-cd /srv/homelab/infra/apps/photos && sudo docker compose down
-sudo bash -s <<'EOF'
+cd /srv/homelab/infra/apps/photos && sudo docker compose down && sudo bash -s <<'EOF'
 set -euo pipefail
 d=/srv/homelab/appdata/photos
+# A negated command (`! cmd`) never trips set -e, so each gate exits explicitly.
+if systemctl is-active -q homelab-git-pull.timer; then echo "GitOps timer active: run step 1's pause script first"; exit 1; fi
+case "$(systemctl show -p ActiveState --value homelab-git-pull.service)" in
+  inactive|failed) ;;
+  *) echo "homelab-git-pull.service still running: run step 1's pause script first"; exit 1 ;;
+esac
+if [ -n "$(docker ps -q --filter label=com.docker.compose.project=photos)" ]; then echo "photos containers still running"; exit 1; fi
 if [ ! -e "$d/postgres-14" ]; then
   echo "postgres-14 absent: step 4 never moved the old cluster"
 else
