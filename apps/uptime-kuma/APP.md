@@ -49,6 +49,7 @@ Seed script: `seed-monitors.sh` (idempotent by monitor name). Interval 60s. HTTP
 - Loopback: Actual Budget, Vaultwarden, Paperless, Homebox, Homebox Companion, Homepage, Beszel, UpSnap, Immich, Open WebUI, LiteLLM, Pi-hole, Pi-hole DNS, Dograh UI/API, LiveKit UI/SFU, qBittorrent, Uptime Kuma, Cockpit
 - Public Tailscale HTTPS: same apps via `*.tailnet.example` (Dograh UI + `/api` health; LiveKit UI via `svc:livekit-voice`; LiveKit SFU via `core:8443` Serve)
 - GPU workers: ComfyUI Colossus / Mainframe via `comfyui-*.tailnet.example/system_stats`
+- Photos ML Mainframe: the Immich machine-learning worker photos uses (`HL_PHOTOS_ML_URL`), via `mainframe.tailnet.example:8450/ping`. It was down unnoticed from 2026-10-30 to 2026-11-30; without it, photos smart search and face detection stop.
 - Hosts (ICMP ping over Tailscale MagicDNS): Nexus, Core, Mainframe, Colossus
 - Retired with the media stack (decision 0007): the Decypharr monitors were removed
 - qBittorrent transfer connectivity is reported by the authenticated Core-local probe to the manually provisioned `qBittorrent transfer status` Push monitor. Its URL is a bearer secret at `/srv/homelab/secrets/qbittorrent/uptime-kuma-push-url`; `seed-monitors.sh` preserves and activates the Push monitor after provisioning. The retired unauthenticated `qBittorrent seeding` keyword monitor remains inactive and is removed from the Homelab Services page.
@@ -124,6 +125,6 @@ rather than silent.
 
 Deployed and serving canonical HTTPS with host networking. Monitors cover Core
 loopback apps (including Paperless and Homepage), their public Tailscale URLs,
-both ComfyUI workers, and ICMP for all four hosts. Notifications: ntfy.sh via
+both ComfyUI workers, the photos ML worker on Mainframe, and ICMP for all four hosts. Notifications: ntfy.sh via
 `ntfy homelab` on always-on monitors only
 ([platform/monitoring.md](https://github.com/KGBos/homelab-infra/blob/master/platform/monitoring.md)).
