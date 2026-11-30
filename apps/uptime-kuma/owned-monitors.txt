@@ -23,6 +23,10 @@ Pi-hole|desired
 qBittorrent|desired
 Uptime Kuma|desired
 Cockpit Core|desired
+Lab|desired
+LibreSpeed|desired
+OpenSpeedTest|desired
+Speedtest Tracker|desired
 Actual Budget (public)|desired
 Vaultwarden (public)|desired
 Paperless (public)|desired
@@ -39,6 +43,10 @@ UpSnap (public)|desired
 Pi-hole (public)|desired
 Uptime Kuma (public)|desired
 qBittorrent (public)|desired
+Lab (public)|desired
+LibreSpeed (public)|desired
+OpenSpeedTest (public)|desired
+Speedtest Tracker (public)|desired
 ComfyUI Colossus|desired
 ComfyUI Mainframe|desired
 Photos ML Mainframe|desired
