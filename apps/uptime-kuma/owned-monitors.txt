@@ -41,6 +41,7 @@ Uptime Kuma (public)|desired
 qBittorrent (public)|desired
 ComfyUI Colossus|desired
 ComfyUI Mainframe|desired
+Photos ML Mainframe|desired
 Host Nexus|desired
 Host Core|desired
 Host Mainframe|desired

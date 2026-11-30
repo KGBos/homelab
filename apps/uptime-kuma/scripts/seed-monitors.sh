@@ -77,7 +77,8 @@ INSERT INTO seed_http (name, url, ignore_tls, accepted) VALUES
   ('Uptime Kuma (public)',    'https://uptime-kuma.tailnet.example/',    0, '["200-399"]'),
   ('qBittorrent (public)',    'https://qbittorrent.tailnet.example/',    0, '["200-399","401"]'),
   ('ComfyUI Colossus',        'https://comfyui-colossus.tailnet.example/system_stats', 0, '["200-299"]'),
-  ('ComfyUI Mainframe',       'https://comfyui-mainframe.tailnet.example/system_stats', 0, '["200-299"]');
+  ('ComfyUI Mainframe',       'https://comfyui-mainframe.tailnet.example/system_stats', 0, '["200-299"]'),
+  ('Photos ML Mainframe',     'https://mainframe.tailnet.example:8450/ping', 0, '["200-299"]');
 
 CREATE TEMP TABLE seed_ping (
   name TEXT NOT NULL,
