@@ -1,18 +1,14 @@
 name: Deploy
 
 # Update button: Actions -> Deploy -> Run workflow (on master).
-# 1. plan:  no secrets, no Core access. Writes changes since the deployment
-#           baseline to the run summary.
+# 1. plan:  no secrets, no Core access. Writes changes since the last
+#           successful deploy to the run summary.
 # 2. apply: waits for approval on the `production` environment, joins the
 #           tailnet as an ephemeral tag:ci node, and runs scripts/update on Core
 #           for exactly the commit the plan showed.
 
 on:
   workflow_dispatch:
-    inputs:
-      baseline:
-        description: Full SHA of the last known deployed commit (required when no successful button deploy is recorded)
-        type: string
 
 permissions:
   contents: read
@@ -45,7 +41,6 @@ jobs:
           REPO: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
           SHA: ${{ github.sha }}
-          BASELINE: ${{ inputs.baseline }}
         run: |
           set -euo pipefail
           # Last commit the apply job deployed successfully. GitHub records a
@@ -59,9 +54,12 @@ jobs:
               break
             fi
           done
-          last="${last:-$BASELINE}"
-          if [[ ! "$last" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$last" "$SHA"; then
-            echo "::error::A deployment baseline must be a full commit SHA on the target's history. See the Deploy button setup in README.md."
+          if [ -z "$last" ]; then
+            echo "::error::No successful production deploy is recorded. See 'Deploy button' in README.md."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$last" "$SHA"; then
+            echo "::error::The last deploy ${last:0:7} is not on master's history."
             exit 1
           fi
           echo "sha=$SHA" >>"$GITHUB_OUTPUT"
@@ -73,7 +71,7 @@ jobs:
             echo "Core will also reconcile any pending range left by the timer or a previous deploy."
             echo ""
             if [ "$last" = "$SHA" ]; then
-              echo "\`${SHA:0:7}\` matches the deployment baseline."
+              echo "Nothing new since the last deploy (\`${SHA:0:7}\`). Core is up to date."
             else
               echo "**Full diff:** $SERVER/$REPO/compare/$last...$SHA"
               echo ""
