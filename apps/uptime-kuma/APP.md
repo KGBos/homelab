@@ -52,7 +52,7 @@ Seed script: `seed-monitors.sh` (idempotent by monitor name). Interval 60s. HTTP
 - Photos ML Mainframe: the Immich machine-learning worker photos uses (`HL_PHOTOS_ML_URL`), via `mainframe.tailnet.example:8450/ping`. It was down unnoticed from 2026-10-30 to 2026-11-30; without it, photos smart search and face detection stop.
 - Hosts (ICMP ping over Tailscale MagicDNS): Nexus, Core, Mainframe, Colossus
 - Retired with the media stack (decision 0007): the Decypharr monitors were removed
-- qBittorrent transfer connectivity is reported by the authenticated Core-local probe to the manually provisioned `qBittorrent transfer status` Push monitor. Its URL is a bearer secret at `/srv/homelab/secrets/qbittorrent/uptime-kuma-push-url`; `seed-monitors.sh` preserves and activates the Push monitor after provisioning. The retired unauthenticated `qBittorrent seeding` keyword monitor remains inactive and is removed from the Homelab Services page.
+- qBittorrent: the loopback and public monitors prove the WebUI answers, not that torrents move. The authenticated transfer-status probe was retired unbuilt on 2026-11-30. The retired `qBittorrent seeding` keyword monitor stays inactive and off the Homelab Services page.
 - Quarantined panels: Arcane monitors are deactivated on re-seed; do not re-add
 Sleeping GPU hosts and their ComfyUI endpoints correctly show DOWN when asleep. That is intentional truth, not a monitor defect. Those monitors are **not** linked to ntfy (see [platform/monitoring.md](https://github.com/KGBos/homelab-infra/blob/master/platform/monitoring.md)).
 

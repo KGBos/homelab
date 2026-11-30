@@ -4,7 +4,7 @@ listen: 127.0.0.1:8180, *:6881
 data: /srv/homelab/appdata/qbittorrent
 secrets: /srv/homelab/secrets/qbittorrent/webui-credentials, /srv/homelab/secrets/qbittorrent/uptime-kuma-push-url
 backup: qbittorrent-state.tar.gz
-verify: test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://qbittorrent.tailnet.example/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:8180/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:3115/api/v2/app/preferences)" = 403 && test -x /usr/local/libexec/homelab/qbittorrent-transfer-monitor
+verify: test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://qbittorrent.tailnet.example/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:8180/api/v2/app/preferences)" = 403 && test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:3115/api/v2/app/preferences)" = 403
 verified: pending
 -->
 
@@ -46,31 +46,22 @@ and bypasses UFW through Docker's iptables rules.
 - qBittorrent listens on loopback only. Disable `bypass_local_auth`; keep subnet-bypass enabled only for `127.0.0.1/32`, which covers the container-local healthcheck. Do not add the shared Compose gateway, LAN, or Tailscale ranges to the authentication-bypass list.
 - Keep `web_ui_reverse_proxy_enabled` on, but trust only `127.0.0.1` in `web_ui_reverse_proxies_list`. The shared Compose gateway is not trusted; qBittorrent will not use forwarded client-IP headers from that peer. WebUI requests through the Tailscale Service must require the WebUI username and password.
 - Keep CSRF protection and Host header validation enabled. `web_ui_domain_list` must contain the exact qBittorrent service hostname plus the loopback hostnames used by health and monitoring probes; do not use `*`.
-- Core-local callers reaching the published host port are translated through Docker's bridge and do not receive the container-local `127.0.0.1/32` exception. They must authenticate. The approved transfer-status probe does so using the root-only WebUI credentials; it sends only a sanitized status to a separate Uptime Kuma Push monitor.
-- The root-owned authenticated monitoring probe is this PR's implementation. Completely disabling the container-local `127.0.0.1/32` API bypass (issue #264) remains a separately authorized preference change after the probe is live; see [AUTHENTICATED-MONITORING-PROBE.md](./AUTHENTICATED-MONITORING-PROBE.md).
+- Core-local callers reaching the published host port are translated through Docker's bridge and do not receive the container-local `127.0.0.1/32` exception. They must authenticate.
+- Completely disabling the container-local `127.0.0.1/32` API bypass (issue #264) remains a separately authorized preference change.
 
 These are desired preferences. They have not been applied on Core. After
 separate authorization, apply them through the authenticated WebUI. If the API
 is used, authenticate and send `POST /api/v2/app/setPreferences`; never put
-credentials or the Push URL in command arguments or logs.
+credentials in command arguments or logs.
 
 ```json
 {"bypass_local_auth":false,"bypass_auth_subnet_whitelist_enabled":true,"bypass_auth_subnet_whitelist":"127.0.0.1/32","web_ui_reverse_proxy_enabled":true,"web_ui_reverse_proxies_list":"127.0.0.1","web_ui_csrf_protection_enabled":true,"web_ui_host_header_validation_enabled":true,"web_ui_domain_list":"qbittorrent.tailnet.example;127.0.0.1;localhost"}
 ```
 
 After an authorized application, verify that unauthenticated requests through
-Tailscale and the host-published loopback API are rejected, while the
-authenticated transfer probe succeeds. The shared gateway must not appear in
+Tailscale and the host-published loopback API are rejected. The shared gateway must not appear in
 either whitelist. The `connection_status` field reports transfer-layer
 connectivity; it does not prove torrents are actively seeding.
-
-The `verify:` contract above is read-only and does not run the probe.
-The probe's Push heartbeat changes Uptime Kuma state, so run it only as an
-explicitly authorized monitoring check: `sudo
-/usr/local/libexec/homelab/qbittorrent-transfer-monitor --require-connected`.
-The strict option returns failure when transfer connectivity is down, after
-reporting the DOWN heartbeat. The systemd timer omits that option so a delivered
-DOWN heartbeat remains a successful run and Kuma can alert on the condition.
 
 ## Storage
 
@@ -348,43 +339,15 @@ sudo docker exec qbittorrent test ! -e /data/media                   # media lib
 sudo docker inspect qbittorrent --format '{{range .Mounts}}{{println .Destination}}{{end}}'
 # Live hotio resume count (may be zero after rotation)
 ls /srv/homelab/appdata/qbittorrent/data/BT_backup/*.fastresume 2>/dev/null | wc -l
-# Explicitly updates Kuma and fails if transfer connectivity is DOWN.
-sudo /usr/local/libexec/homelab/qbittorrent-transfer-monitor --require-connected
 # For seeding acceptance, inspect torrent state in the authenticated WebUI.
 # Record counts/state only; never export raw API data or tracker URLs.
 ```
 
 The WebUI root serves the login page with `200` even when authentication is
 enabled, so the container healthcheck can use `curl -f`. The old unauthenticated
-`qBittorrent seeding` keyword monitor is retired by the seed script. Create a
-Push monitor named `qBittorrent transfer status` manually in Uptime Kuma, set
-its heartbeat timeout to at least 180 seconds for the one-minute timer
-interval, and store its local Push URL in the protected file above. The Push
-monitor is preserved by the status-page and notification seeders. Its state
-means only that the authenticated transfer API reports
-`connection_status=connected`; it does not
-prove that a torrent is active, announcing to a tracker, sustaining upload, or
-resuming after a restart.
-
-The probe and its units are defined in
-[`hosts/core/operations/qbittorrent-transfer-monitor`](../../hosts/core/operations/qbittorrent-transfer-monitor)
-and `hosts/core/systemd/qbittorrent-transfer-monitor.{service,timer}`. Install
-the executable under a root-owned path; never run root services from the
-the operator-owned checkout. The service is not installed or enabled by this PR.
-Installing the files, creating the Push monitor and token, applying qBittorrent
-preferences, and enabling the timer each require explicit live authorization.
-Authorized live cutover order, tracked in
-[#266](https://github.com/KGBos/homelab-infra/issues/266): create the Push
-monitor and store its URL, install the probe and enable the timer so heartbeats
-start, then run `scripts/seed-kuma`. Merge-triggered Uptime Kuma reconciliation
-restarts the app but does not seed; until that seed the retired keyword monitor
-stays as previously stored.
-
-The probe uses qBittorrent's documented WebUI API settings and Uptime Kuma's
-Push endpoint. Uptime Kuma labels this endpoint part of its internal API and
-warns that it may change between versions; monitor it after any Kuma upgrade.
-See [qBittorrent WebUI API](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-%28qBittorrent-4.1%29)
-and [Uptime Kuma Push API](https://github.com/louislam/uptime-kuma/wiki/Internal-API#push-endpoint).
+`qBittorrent seeding` keyword monitor is retired by the seed script. Transfer status
+is not monitored: an authenticated Push probe was designed but never
+installed, and was retired on 2026-11-30.
 
 End-to-end check from another authorized tailnet device:
 

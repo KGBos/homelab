@@ -27,10 +27,6 @@ kuma_load_owned_monitors "$OWNED"
 grep -Fqx 'Arcane' <<<"$KUMA_RETIRED_MONITORS"
 grep -Fqx 'qBittorrent seeding' <<<"$KUMA_RETIRED_MONITORS"
 grep -Fqx 'Host Monolith' <<<"$KUMA_RETIRED_MONITORS"
-if grep -Fqx 'qBittorrent transfer status' <<<"$KUMA_MANAGED_MONITORS"; then
-  echo "manually provisioned Push monitor must not be in the ownership inventory" >&2
-  exit 1
-fi
 
 seed_desired="$(sed -n "s/^[[:space:]]*('\\([^']*\\)'.*/\\1/p" "$SEED")"
 inv_desired="$(printf '%s\n' "$KUMA_DESIRED_MONITORS" | sed '/^$/d' | sort)"
@@ -101,7 +97,6 @@ printf '%s\n' \
   'Arcane' \
   'Host Monolith' \
   'qBittorrent seeding' \
-  'qBittorrent transfer status' \
   'Manual Monitor' >"$fixture/live-monitors.txt"
 json="$(run_prune "$OWNED" "$fixture/live-monitors.txt")"
 jq -e '
@@ -110,9 +105,8 @@ jq -e '
   and (.resources | map(select(.kind=="monitor" and .name=="Host Monolith" and .state=="STALE")) | length==1)
   and (.resources | map(select(.kind=="monitor" and .name=="qBittorrent seeding" and .state=="STALE")) | length==1)
   and (.resources | map(select(.kind=="monitor" and .name=="Manual Monitor" and .state=="UNMANAGED")) | length==1)
-  and (.resources | map(select(.kind=="monitor" and .name=="qBittorrent transfer status" and .state=="UNMANAGED")) | length==1)
   and (.resources | map(select(.kind=="monitor" and .name=="Vaultwarden")) | length==0)
-  and (.resources | map(select(.kind=="monitor" and .state=="STALE" and (.name=="Manual Monitor" or .name=="qBittorrent transfer status"))) | length==0)
+  and (.resources | map(select(.kind=="monitor" and .state=="STALE" and .name=="Manual Monitor")) | length==0)
 ' <<<"$json" >/dev/null
 
 # SQL text is not the ownership contract: a one-line UPDATE IN() must not claim a name.
