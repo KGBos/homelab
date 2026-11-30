@@ -3,7 +3,6 @@
 # backup and Kopia snapshots (see backups/RESTORE.md).
 #
 # Manual deployment exceptions (managed apps intentionally excluded from auto-deploy):
-# - qbittorrent: Long-running private-tracker seeding state with published :6881 BitTorrent listener (#228).
 # - stirling-pdf: On-demand document utility with private Tailscale ingress; manual deploy.
 actual-budget
 beszel
@@ -19,6 +18,7 @@ openspeedtest
 paperless
 photos
 pihole
+qbittorrent
 scrutiny
 service-gateway
 speedtest-tracker
