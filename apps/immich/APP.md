@@ -14,13 +14,15 @@ verified: 2026-09-20
 - Tailscale service: `svc:immich`
 - Loopback listener: `127.0.0.1:2283`
 - Serve backend: `http://127.0.0.1:3112` via `infra/apps/service-gateway`
-- Shared machine-learning: internal `immich-ml` bridge network (`http://immich-machine-learning:3003`)
+- Machine learning: immich tries the URLs in order, set in Administration → Settings → Machine Learning (stored in the database, which overrides `IMMICH_MACHINE_LEARNING_URL`):
+  1. `https://mainframe.tailnet.example:8450`, the GPU worker photos also uses (`immich-ml-photos` on Mainframe's WSL Docker). Set 2026-11-30; the earlier `http://<mainframe-ip>:3003` entry had been unreachable, so all ML ran on Core's CPU.
+  2. `http://immich-machine-learning:3003`, the local CPU container on the internal `immich-ml` network, used while Mainframe sleeps.
 - Deployment: `/srv/homelab/infra/apps/immich` (`scripts/deploy immich`)
 - Managed media: `/srv/vault/private/photos`
 - PostgreSQL: `/srv/homelab/appdata/immich/postgres`
 - Machine-learning cache: `/srv/homelab/cache/immich`
 - Secrets: `/srv/homelab/secrets/immich/immich.env`
-- Source version: `3.2.2`
+- Source version: `3.4.2`
 - Memory limits (`immich-server`, 2026-11-10/11): `mem_limit: 4g`, `mem_reservation: 3g`, `memswap_limit: 4g`. Jack applied these live on Core after the 2026-11-11 memory thrash (Core unreachable ~12:31–12:42 AM PT; load ~388, swap full). They are persisted here so a recreate or auto-deploy cannot drop the cap.
 
 ## Source-of-truth findings
