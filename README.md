@@ -7,7 +7,8 @@ straight from it.
 ## How a change reaches Core
 
 1. Open a pull request. CI runs `bash scripts/test` on GitHub-hosted runners.
-2. Merge to `master`.
+2. Merge to `master`. `.github/workflows/auto-merge.yaml` turns on auto-merge
+   for every non-draft PR, so it squash-merges once approved with `test` green.
 3. Every 5 minutes `homelab-git-pull.timer` fast-forwards Core's checkout and
    runs `scripts/reconcile --auto`, which deploys the apps listed in
    `config/auto-deploy-apps.txt` whose inputs changed. Other apps deploy by
