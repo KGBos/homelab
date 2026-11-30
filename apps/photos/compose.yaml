@@ -2,7 +2,7 @@ name: photos
 
 services:
   server:
-    image: ghcr.io/immich-app/immich-server:v3.1.0@sha256:b434cb9287eea1471c9974845914d4dd328c9c2d652e446ed4930f99944f0ceb
+    image: ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd
     container_name: photos-server
     mem_limit: 3g
     mem_reservation: 1536m
