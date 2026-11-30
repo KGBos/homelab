@@ -68,26 +68,31 @@ use the rollback for that step.
 
 1. **Pause GitOps and close photos to clients.** The timer could otherwise
    redeploy photos mid-upgrade. Draining `svc:photos` stops new client
-   connections; open ones stay until they close, so wait until Core shows none
-   to the photos gateway port (`127.0.0.1:3129`, photos only):
+   connections; open ones stay until they close. The second command is the
+   **client check** used again in step 8: it prints `OK` only if the socket
+   query succeeded and found no established connection to the photos gateway
+   port (`127.0.0.1:3129`, photos only). Repeat it until it prints `OK`:
 
    ```bash
-   sudo systemctl stop homelab-git-pull.timer
-   sudo tailscale serve drain svc:photos
-   sudo ss -Htn state established '( dport = :3129 )' | wc -l   # repeat until 0
+   sudo systemctl stop homelab-git-pull.timer && sudo tailscale serve drain svc:photos && echo OK
+   out=$(sudo ss -Htn state established '( dport = :3129 )') && [ -z "$out" ] && echo OK
    ```
 
 2. **Back up, and prove the new stamp holds a readable photos dump.** The
    backup skips photos whenever its database container is stopped, so check.
-   The listing is read in full before it is searched:
+   The chain stops if the backup command fails, accepts only a stamp that did
+   not exist before this run, and reads the dump's listing in full before
+   searching it:
 
    ```bash
    cd /srv/homelab/infra
-   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/backup run
-   stamp=$(sudo sh -c 'ls -1td /srv/data/homelab/backups/automated/*/ | head -1')
-   echo "$stamp"   # must be the stamp just written
-   listing=$(sudo sh -c "docker exec -i photos-postgres pg_restore -l < '${stamp}photos-postgres.dump'") \
-     && grep -c 'dbname: photos' <<<"$listing" && echo OK
+   stamps=/srv/data/homelab/backups/automated
+   before=$(sudo sh -c "ls -1td $stamps/*/ 2>/dev/null | head -1")
+   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/backup run \
+     && stamp=$(sudo sh -c "ls -1td $stamps/*/ | head -1") \
+     && [ -n "$stamp" ] && [ "$stamp" != "$before" ] \
+     && listing=$(sudo sh -c "docker exec -i photos-postgres pg_restore -l < '${stamp}photos-postgres.dump'") \
+     && grep -c 'dbname: photos' <<<"$listing" && echo "$stamp" && echo OK
    df -h /
    ```
 
@@ -187,7 +192,7 @@ use the rollback for that step.
    before starting, and check through an SSH tunnel from the Mac:
 
    ```bash
-   sudo ss -Htn state established '( dport = :3129 )' | wc -l   # must be 0
+   out=$(sudo ss -Htn state established '( dport = :3129 )') && [ -z "$out" ] && echo OK   # client check: must print OK
    cd /srv/homelab/infra
    HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/deploy photos
    curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:2284/api/server/ping
@@ -198,11 +203,12 @@ use the rollback for that step.
    `http://localhost:2284`. Browse a few albums, run a search, and open a face;
    that is the acceptance test, not the ping. Change nothing while checking.
    The tunnel goes straight to `:2284`, so the `:3129` count still measures
-   clients only; it must still be 0 when you finish. Only then reopen:
+   clients only; the client check must still print `OK` when you finish. Only
+   then reopen:
 
    ```bash
-   sudo ss -Htn state established '( dport = :3129 )' | wc -l   # must be 0
-   sudo tailscale serve advertise svc:photos
+   out=$(sudo ss -Htn state established '( dport = :3129 )') && [ -z "$out" ] && echo OK \
+     && sudo tailscale serve advertise svc:photos
    sudo systemctl start homelab-git-pull.timer
    ```
 
@@ -214,18 +220,31 @@ use the rollback for that step.
 
 **Rollback.** Before step 4 nothing has moved: run `scripts/deploy photos`
 (with the lock setting above) to start the old database and app again, then
-reopen as below. From step 4 on, first confirm the saved old cluster exists; if
-it does not, step 4 never moved it, the old cluster is still at `postgres`, and
-you must not move anything:
+reopen as below. From step 4 on, stop the stack and put the old cluster back.
+The script handles every state step 4 can leave: old cluster never moved
+(nothing to do), moved with no replacement directory yet, or moved with a
+replacement or failed new cluster in place (renamed to `postgres-failed`). It
+prints `OK` only when `postgres` holds the Postgres 14 cluster; do not start
+anything until it does:
 
 ```bash
-d=/srv/homelab/appdata/photos
 cd /srv/homelab/infra/apps/photos && sudo docker compose down
-sudo test -s "$d/postgres-14/PG_VERSION" \
-  && sudo test ! -e "$d/postgres-failed" \
-  && sudo mv "$d/postgres" "$d/postgres-failed" \
-  && sudo mv "$d/postgres-14" "$d/postgres" \
-  && sudo cat "$d/postgres/PG_VERSION" && echo OK   # must print 14
+sudo bash -s <<'EOF'
+set -euo pipefail
+d=/srv/homelab/appdata/photos
+if [ ! -e "$d/postgres-14" ]; then
+  echo "postgres-14 absent: step 4 never moved the old cluster"
+else
+  [ -s "$d/postgres-14/PG_VERSION" ]
+  if [ -e "$d/postgres" ]; then
+    [ ! -e "$d/postgres-failed" ]
+    mv "$d/postgres" "$d/postgres-failed"
+  fi
+  mv "$d/postgres-14" "$d/postgres"
+fi
+[ "$(cat "$d/postgres/PG_VERSION")" = 14 ]
+echo OK
+EOF
 ```
 
 Revert the image PR if it merged, `git pull --ff-only` on Core, run
