@@ -343,12 +343,13 @@ changed_apps_in_range() {
 
 # Paths touched anywhere in the range, not only the endpoint diff: a range
 # recovered after a partial deploy can contain a change that a later commit
-# reverted, and the app it touched may still run the reverted version.
+# reverted, and the app it touched may still run the reverted version. Merge
+# commits count too, against their first parent (the branch they landed on).
 # app_needs_reconciliation then skips candidates that match the checkout.
 range_paths() {
   {
     git -C "$ROOT" diff --name-only --diff-filter=ACMRTD "$FROM_COMMIT" "$TO_COMMIT" -- apps
-    git -C "$ROOT" log --format= --name-only --diff-filter=ACMRTD "$FROM_COMMIT..$TO_COMMIT" -- apps
+    git -C "$ROOT" log --format= --name-only --diff-merges=first-parent --diff-filter=ACMRTD "$FROM_COMMIT..$TO_COMMIT" -- apps
   } | sed '/^$/d' | sort -u
 }
 
