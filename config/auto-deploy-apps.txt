@@ -1,9 +1,6 @@
 # Managed applications approved for automatic deployment after a clean fast-forward.
 # Deploys take no backup of their own; stateful data is protected by the nightly
 # backup and Kopia snapshots (see backups/RESTORE.md).
-#
-# Manual deployment exceptions (managed apps intentionally excluded from auto-deploy):
-# - stirling-pdf: On-demand document utility with private Tailscale ingress; manual deploy.
 actual-budget
 beszel
 home-assistant
@@ -22,6 +19,7 @@ qbittorrent
 scrutiny
 service-gateway
 speedtest-tracker
+stirling-pdf
 upsnap
 uptime-kuma
 vaultwarden
