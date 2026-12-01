@@ -1,0 +1,13 @@
+{
+  "job": {
+    "library": { "concurrency": 1 },
+    "sidecar": { "concurrency": 1 },
+    "migration": { "concurrency": 1 },
+    "smartSearch": { "concurrency": 1 },
+    "faceDetection": { "concurrency": 1 },
+    "metadataExtraction": { "concurrency": 1 },
+    "thumbnailGeneration": { "concurrency": 1 }
+  },
+  "storageTemplate": { "enabled": true },
+  "nightlyTasks": { "missingThumbnails": false }
+}

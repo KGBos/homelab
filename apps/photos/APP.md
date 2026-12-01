@@ -335,8 +335,10 @@ Conservative limits for this archive instance:
   video conversion; a conversion that used ~1.5 cores now takes proportionally
   longer, which is the accepted trade for keeping the rest of Core responsive)
 - Scans stay manual; do not run a bulk scan during an integrity-manifest pass.
-- Nightly task **Missing thumbnails: off** (Administration → Settings → Nightly
-  Tasks). With it on, the 00:00 nightly run re-queued thumbnails for every asset
+- Immich settings live in [`config/immich.json`](config/immich.json) (`IMMICH_CONFIG_FILE`),
+  so the admin Settings page is read-only; change settings in the file. It
+  holds the concurrency limits above, the storage template, and:
+- Nightly task **Missing thumbnails: off**. With it on, the 00:00 nightly run re-queued thumbnails for every asset
   without one: 18,616 on 2026-12-01, mostly corrupt or unsupported files in the
   read-only archive libraries that fail every night. Large TIFFs and videos
   pushed `photos-server` past its 3g limit, and it was OOM-killed 4–6 times a
