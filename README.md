@@ -9,38 +9,16 @@ straight from it.
 1. Open a pull request. CI runs `bash scripts/test` on GitHub-hosted runners.
 2. Merge to `master`. `.github/workflows/auto-merge.yaml` turns on auto-merge
    for every non-draft PR, so it squash-merges once approved with `test` green.
-3. Press the [Deploy button](#deploy-button). A merge alone does not reach
-   Core. The button fast-forwards Core's checkout and runs
-   `scripts/reconcile --auto`, which deploys the apps listed in
-   `config/auto-deploy-apps.txt` whose inputs changed. Other apps deploy by
-   hand: `sudo scripts/deploy <app>`.
+3. Core's `homelab-git-pull.timer` checks `origin/master` every 5 minutes,
+   fast-forwards the checkout and runs `scripts/reconcile`, which deploys the
+   apps listed in `config/auto-deploy-apps.txt` whose inputs changed. It sends
+   one ntfy message per merge pulled. Other apps deploy by hand:
+   `sudo scripts/deploy <app>`.
 
-### Deploy button
-
-Actions → Deploy → Run workflow (on `master`). The **plan** job lists the
-commits, apps and image changes since the last successful deploy. The **apply**
-job runs in the `production` environment (master only), connects to Core
-over Tailscale, fast-forwards to exactly the approved commit, and
-reconciles the apps whose files changed.
-
-`scripts/update` is the only thing that moves Core's checkout;
-`homelab-git-pull.timer` is disabled and the script refuses to run while it is
-active. It writes the range to `/srv/homelab/runtime/git-pull-reconcile-pending`
-before the fast-forward and clears it only after reconcile succeeds, so pressing
-the button again after a failure retries that range.
-
-The plan reads the last successful deploy from GitHub's deployment history for
-`production`. If that history is ever lost, the button refuses to run. Record
-Core's current commit as deployed, then press it again:
-
-```bash
-gh api repos/KGBos/homelab/deployments -f ref=<sha> -f environment=production -F auto_merge=false -F 'required_contexts[]' --jq .id
-gh api repos/KGBos/homelab/deployments/<id>/statuses -f state=success
-```
-
-To deploy without GitHub, run `sudo -n -u <checkout owner> scripts/update
-<sha> <last known deployed sha>` on Core. Finish any pending button
-deployment before re-enabling the timer.
+So merging is deploying. To deploy without waiting for the next tick, see
+"Deploy now" in [`hosts/core/systemd/README.md`](hosts/core/systemd/README.md).
+To pause deploys during risky host work, run
+`sudo systemctl stop homelab-git-pull.timer` and start it again afterwards.
 
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
 not from deploys. Before a risky merge, run `scripts/backup run` by hand.
@@ -54,7 +32,7 @@ not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 | `hosts/core/` | Firewall, Samba, Docker, apt sources, Tailscale services, systemd units |
 | `hosts/nexus/kopia-server-start` | Starts the Kopia repository server on Nexus |
 | `backups/` | Backup and restore payloads, restore runbooks and drill records |
-| `scripts/` | `deploy`, `update`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
+| `scripts/` | `deploy`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
 
 ## Common commands (on Core, from `/srv/homelab/infra`)
 

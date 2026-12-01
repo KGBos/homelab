@@ -66,18 +66,15 @@ restore run as small scripts under `set -euo pipefail` that print `OK` as their
 last line only when every check passed. If a step does not print `OK`, stop and
 use the rollback for that step.
 
-Do not press the Deploy button or approve a `production` deploy from step 1
-until step 8 reopens photos, or after a rollback has started. A deploy that
-carries a photos change would start the whole stack against a half-restored
-database. Before step 1, check Actions → Deploy on the Mac and let any
-queued or running deploy finish first.
+Merges deploy to Core on their own through `homelab-git-pull.timer`, so step
+1 stops the timer and step 8 starts it again. Do not start it in between, or
+after a rollback has started: a deploy that carries a photos change would
+start the whole stack against a half-restored database.
 
-1. **Pause GitOps and close photos to clients.** `homelab-git-pull.timer` has
-   been disabled since the Deploy button replaced it. The **pause script**
-   still stops it and waits for any pull already running
-   (`homelab-git-pull.service` may run for up to an hour), in case someone
-   turned the timer back on. It is safe to repeat and the rollback runs it
-   again. Draining `svc:photos` then stops new client
+1. **Pause GitOps and close photos to clients.** The **pause script** stops
+   `homelab-git-pull.timer` and waits for any pull already running
+   (`homelab-git-pull.service` may run for up to an hour). It is safe to
+   repeat and the rollback runs it again. Draining `svc:photos` then stops new client
    connections; open ones stay until they close. The second command is the
    **client check** used again in step 8: it prints `OK` only if the socket
    query succeeded and found no established connection to the photos gateway
@@ -182,10 +179,8 @@ queued or running deploy finish first.
 
 5. **Change the image in the repo.** Open a PR that changes only the
    `database` image in `apps/photos/compose.yaml` to `$NEW` (with its digest),
-   merge it, then pull on Core by hand. Do not use the Deploy button here: it
-   would deploy all of photos, not only the database. The next button press
-   picks up this range and may redeploy photos once more, which is
-   harmless after step 8:
+   merge it, then pull on Core by hand. The timer stays stopped: it would
+   deploy all of photos, not only the database:
 
    ```bash
    cd /srv/homelab/infra && git pull --ff-only
@@ -255,8 +250,7 @@ queued or running deploy finish first.
      && sudo tailscale serve advertise svc:photos
    ```
 
-   Leave `homelab-git-pull.timer` off. `scripts/update`, which the Deploy
-   button runs, refuses to run while it is active.
+   Then start deploys again: `sudo systemctl start homelab-git-pull.timer`.
 
 9. **Clean up after a week of normal use:**
 
@@ -269,7 +263,7 @@ queued or running deploy finish first.
 reopen as below. From step 4 on:
 
 1. Run step 1's pause script again and wait for `OK`. A pull must not
-   redeploy photos mid-rollback, and neither may the Deploy button.
+   redeploy photos mid-rollback.
 2. Stop the stack and put the old cluster back. The two are one chained
    command, so nothing moves unless `docker compose down` succeeded, and the
    script repeats step 4's safety gates: it refuses to run unless the timer
