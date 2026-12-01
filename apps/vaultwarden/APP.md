@@ -33,6 +33,7 @@ and enables `no-new-privileges`.
    while `SIGNUPS_ALLOWED=true`.
 2. After the account exists, set `SIGNUPS_ALLOWED: "false"` in
    `compose.yaml`, redeploy, and keep invitations for any later users.
+   Signups are off since 2026-12-01; the single account already exists.
 3. Admin panel: `https://vaultwarden.tailnet.example/admin` — token is
    `ADMIN_TOKEN` in the secrets file (do not commit or paste it).
 
