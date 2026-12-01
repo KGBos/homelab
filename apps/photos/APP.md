@@ -335,6 +335,16 @@ Conservative limits for this archive instance:
   video conversion; a conversion that used ~1.5 cores now takes proportionally
   longer, which is the accepted trade for keeping the rest of Core responsive)
 - Scans stay manual; do not run a bulk scan during an integrity-manifest pass.
+- Immich settings live in [`config/immich.json`](config/immich.json) (`IMMICH_CONFIG_FILE`),
+  so the admin Settings page is read-only; change settings in the file. It
+  holds the concurrency limits above, the storage template, and:
+- Nightly task **Missing thumbnails: off**. With it on, the 00:00 nightly run re-queued thumbnails for every asset
+  without one: 18,616 on 2026-12-01, mostly corrupt or unsupported files in the
+  read-only archive libraries that fail every night. Large TIFFs and videos
+  pushed `photos-server` past its 3g limit, and it was OOM-killed 4–6 times a
+  night from at least 2026-11-25 to 2026-12-01. New uploads still get thumbnails
+  when they are processed; to retry missing ones, run the thumbnail job by hand
+  (Jobs → Generate Thumbnails → Missing) while watching memory.
 
 The Mainframe ML worker is managed under `workers/mainframe/immich-ml/` via
 `manage-immich-ml.ps1` and Tailscale Serve port 8450. Models are cached in the

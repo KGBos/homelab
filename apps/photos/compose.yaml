@@ -12,6 +12,8 @@ services:
       - /srv/homelab/secrets/photos/photos.env
     environment:
       IMMICH_MACHINE_LEARNING_URL: "${HL_PHOTOS_ML_URL:?Set HL_PHOTOS_ML_URL in the project .env}"
+      # Settings come from this file; the admin Settings page is read-only.
+      IMMICH_CONFIG_FILE: /config/immich.json
       TZ: America/Los_Angeles
     networks:
       - default
@@ -86,6 +88,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - ./config/immich.json:/config/immich.json:ro
       - /etc/localtime:/etc/localtime:ro
     security_opt:
       - no-new-privileges:true
