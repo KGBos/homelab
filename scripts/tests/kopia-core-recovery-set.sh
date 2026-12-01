@@ -48,6 +48,10 @@ new_stamp() {
   printf 'paperless dump\n' > "$stamp/paperless-postgres.dump"
   printf 'open webui db\n' > "$stamp/open-webui.db"
   printf 'beszel db\n' > "$stamp/beszel-data.db"
+  mkdir -p "$stamp/vaultwarden" "$stamp/actual-budget/user-files"
+  printf 'vaultwarden db\n' > "$stamp/vaultwarden/db.sqlite3"
+  printf 'actual budget db\n' > "$stamp/actual-budget/user-files/group-a.sqlite"
+  printf 'not a database\n' > "$stamp/vaultwarden-files.tar.gz"
   printf 'encrypted fixture bytes\n' > "$stamp/secrets.tar.age"
   printf 'git bundle fixture\n' > "$stamp/homelab-infra.bundle"
   printf '{"Services":[]}\n' > "$stamp/host-config/tailscale-serve.json"
@@ -104,11 +108,13 @@ reset_fixture() {
 stamp="$(new_stamp)"
 run_payload || fail "happy-path snapshot failed: $(cat "$sim/stderr")"
 for path in immich-postgres.dump paperless-postgres.dump open-webui.db beszel-data.db \
+  vaultwarden/db.sqlite3 actual-budget/user-files/group-a.sqlite \
   secrets.tar.age homelab-infra.bundle host-config/tailscale-serve.json \
   host-config/systemd/example.service deployment-metadata.tar.gz MANIFEST.txt SHA256SUMS; do
   assert_staged_file "$path"
 done
 assert_kopia_sources
+[[ ! -e "$staging/vaultwarden-files.tar.gz" ]] || fail "staging copied a non-database app archive"
 (cd "$staging" && sha256sum --check --strict --ignore-missing SHA256SUMS >/dev/null) || \
   fail "staged recovery set did not pass checksum verification"
 [[ "$(file_mode "$staging/secrets.tar.age")" == 600 && \
@@ -173,6 +179,23 @@ write_checksums "$stamp" host-config/unlisted.json
 mkdir -p "$staging"
 printf untouched > "$staging/keep.txt"
 assert_fail_closed host-config/unlisted.json
+
+# (e2) A nested per-app database copy must be checksum-listed too.
+reset_fixture
+stamp="$(new_stamp)"
+write_checksums "$stamp" actual-budget/user-files/group-a.sqlite
+mkdir -p "$staging"
+printf untouched > "$staging/keep.txt"
+assert_fail_closed actual-budget/user-files/group-a.sqlite
+
+# (e3) The Vaultwarden database is a required member of the off-site set.
+reset_fixture
+stamp="$(new_stamp)"
+rm "$stamp/vaultwarden/db.sqlite3"
+write_checksums "$stamp"
+mkdir -p "$staging"
+printf untouched > "$staging/keep.txt"
+assert_fail_closed vaultwarden/db.sqlite3
 
 # (f) The existing mandatory secrets check remains fail closed.
 reset_fixture

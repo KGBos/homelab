@@ -105,12 +105,19 @@ RECOVERY_DIR=/path/to/empty/recovered-stamp
 (cd "$RECOVERY_DIR" && sha256sum --check --strict --ignore-missing SHA256SUMS)
 ```
 
-The snapshot source contains database dumps and the stamp recovery metadata,
-encrypted secrets, Git bundle, host-config snapshot, and deployment metadata
-when present. App archives other than database dumps are not in this source;
-appdata must be recovered from the separate `/srv/homelab/appdata` snapshot.
-Snapshots taken before this payload change hold database dumps only. This Nexus
-restore procedure remains undrilled.
+The snapshot source contains every database copy in the stamp, including the
+per-app SQLite copies in subdirectories (`vaultwarden/db.sqlite3`,
+`uptime-kuma/kuma.db`, `actual-budget/…`, `homebox/`, `mealie/`,
+`speedtest-tracker/`), plus the stamp recovery metadata, encrypted secrets, Git
+bundle, host-config snapshot, and deployment metadata when present. App
+archives other than database copies are not in this source; appdata must be
+recovered from the separate `/srv/homelab/appdata` snapshot. Snapshots taken
+before 2026-12-01 hold only the top-level dumps; for those, the per-app SQLite
+files exist off-site only as live copies inside the appdata snapshot.
+
+Vaultwarden was restored from the Nexus appdata snapshot on 2026-11-30 (see
+[DRILLS.md](./DRILLS.md)); the full stamp-set restore from Nexus remains
+undrilled.
 
 ## 2. Rebuild the host
 
