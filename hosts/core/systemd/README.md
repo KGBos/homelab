@@ -29,7 +29,6 @@ not part of the repository baseline.
 | `beszel-agent.service` | Send Core metrics to Beszel | Always on |
 | `statsd.service` | Third-party CPU-view agent | Always on |
 | `homelab-kopia-proxy.service` | Loopback TCP relay for the Nexus Kopia Tailscale Service | Always on |
-| `qbittorrent-transfer-monitor.service` / `.timer` | Authenticated qBittorrent transfer-status heartbeat to Uptime Kuma | Not installed or enabled; separate authorization required |
 
 The Restic and Kopia units are distinct, and so are the two Kopia
 implementations. `homelab-kopia-backup` is the review-gated implementation and
@@ -171,37 +170,6 @@ Two credentials are outside the encrypted app secret archive:
 `/etc/beszel-agent/{key,token}`. See
 [secrets-inventory.md](https://github.com/KGBos/homelab-infra/blob/master/platform/secrets-inventory.md).
 
-The qBittorrent transfer monitor is prepared but not installed or enabled.
-Its service runs as root, so install the reviewed probe into a root-owned
-location rather than executing it from the the operator-owned repository checkout.
-The WebUI credentials file and the separate Uptime Kuma Push URL must both be
-root-owned mode `0400` or `0600`. Creating the Push monitor, storing its URL,
-installing the probe and units, applying qBittorrent preferences, and enabling
-the timer each require a separately authorized live change. The probe reports
-authenticated transfer API connectivity; it does not prove that torrents are
-actively seeding.
-
-After authorization, the scoped install sequence is:
-
-```bash
-sudo install -d -o root -g root -m 0755 /usr/local/libexec/homelab
-sudo install -o root -g root -m 0755 \
-  /srv/homelab/infra/hosts/core/operations/qbittorrent-transfer-monitor \
-  /usr/local/libexec/homelab/qbittorrent-transfer-monitor
-sudo install -o root -g root -m 0644 \
-  /srv/homelab/infra/hosts/core/systemd/qbittorrent-transfer-monitor.service \
-  /srv/homelab/infra/hosts/core/systemd/qbittorrent-transfer-monitor.timer \
-  /etc/systemd/system/
-sudo systemctl daemon-reload
-```
-
-Do not enable the timer until both protected files exist, the Push monitor has
-been created in Uptime Kuma, and authenticated/unauthenticated paths have been
-verified according to [the qBittorrent contract](../../../apps/qbittorrent/APP.md).
-Authorized live cutover order for issue #266: create the Push monitor and store
-its URL, install the probe and enable the timer, then run `scripts/seed-kuma`. Merge
-auto-deploy does not seed.
-
 ## Btrfs scrub monitoring
 
 Two timers run `btrfs-scrub@<instance>.service` against the two Btrfs
@@ -337,9 +305,6 @@ filesystem, and the timer is already scheduled.
 ```bash
 for unit in /srv/homelab/infra/hosts/core/systemd/*.service \
             /srv/homelab/infra/hosts/core/systemd/*.timer; do
-  case "$unit" in
-    */qbittorrent-transfer-monitor.*) continue ;;
-  esac
   sudo install -o root -g root -m 0644 "$unit" /etc/systemd/system/
 done
 sudo mkdir -p /etc/systemd/system/docker.service.d

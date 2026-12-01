@@ -140,17 +140,9 @@ DELETE FROM monitor_group WHERE monitor_id IN (
 );
 
 -- The old unauthenticated keyword monitor queried the local qBittorrent API.
--- Replace it with a Push monitor created manually in Kuma; its token stays out
--- of Git. A seed run must never reactivate the old direct API monitor.
--- Live cutover order after separate authorization (issue #266): create the
--- Push monitor and store its URL, install the probe and enable the timer, then
--- run this seed. Merge auto-deploy restarts Uptime Kuma but does not seed, so
--- the retired keyword row stays as stored until that seed.
+-- A seed run must never reactivate it.
 -- 'qBittorrent seeding' is retired in owned-monitors.txt (deactivated above).
 UPDATE monitor SET active = 1 WHERE name IN ('qBittorrent', 'qBittorrent (public)');
--- Only a manually created Push monitor may be enabled for the authenticated probe.
-UPDATE monitor SET active = 1
-WHERE name = 'qBittorrent transfer status' AND type = 'push';
 
 -- Count what this run actually did. changes() reports only the most recent
 -- statement, so each block's row count is accumulated here as it runs: a seed

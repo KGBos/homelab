@@ -41,7 +41,6 @@ Pi-hole DNS
 Homepage
 UpSnap
 qBittorrent
-qBittorrent transfer status
 Uptime Kuma
 Host Core
 Host Nexus'

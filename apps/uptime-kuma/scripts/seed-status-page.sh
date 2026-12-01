@@ -77,7 +77,6 @@ WHERE m.name IN (
   'Pi-hole',
   'Pi-hole DNS',
   'qBittorrent',
-  'qBittorrent transfer status',
   'Uptime Kuma',
   'Cockpit Core'
 )
@@ -86,7 +85,7 @@ AND NOT EXISTS (
   WHERE mg.monitor_id = m.id AND mg.group_id = g.id
 );
 
--- The replacement Push monitor supersedes the retired unauthenticated check.
+-- The retired unauthenticated keyword check stays off the Services page.
 -- Remove only the old monitor's Services-page membership; keep the monitor row
 -- for historical data and leave any unrelated group memberships untouched.
 DELETE FROM monitor_group
