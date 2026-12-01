@@ -213,19 +213,23 @@ Revisit autobrr only if a 7-day trial shows weak ratio gains.
 
 ### Operator: build and paste the feed (the operator)
 
-1. In IPTorrents, create a personal RSS URL for the categories you want, with
-   freeleech only (`free=on` on the feed URL).
-2. Open the qBittorrent WebUI → RSS → New subscription and paste the URL.
-3. Never commit, log, or paste the feed URL into Git or chat — it embeds a
-   passkey.
+1. In IPTorrents, open **RSS** (`/getrss.php`) and generate a download-link
+   feed with FreeLeech on, no quality filter, an empty search box, size 1–20 GB,
+   and these categories: Movie/HD/Bluray, Movie/Web-DL, Movie/x265, TV/Web-DL,
+   TV/x265, TV/x264, Sports, XXX/Movie and XXX/Movie/0Day.
+2. Open the qBittorrent WebUI → RSS → New subscription, paste the URL, rename
+   the feed to `IPT`, and mark its items read before ticking it on the rule.
+3. Keep the feed URL out of Git — it embeds a passkey.
+
+The current feed (2026-12-01) uses exactly these settings. The first feed
+(2026-11-30) lacked Movie/HD/Bluray and Sports and had a `1080p` search term.
+It got about 4 freeleech releases a day, because most site-wide freeleech is in
+Movie/HD/Bluray.
 
 ### Dry-run (before enabling auto-download)
 
-Use the authenticated WebUI for all interactive qBittorrent operations. Do not
-call `/api/v2` endpoints with unauthenticated `curl`; the loopback API is
-expected to reject requests without credentials after the approved preferences
-are applied. The root-owned transfer monitor only checks transfer connectivity
-and is not a general-purpose API client.
+Use the authenticated WebUI for all interactive qBittorrent operations. The API
+rejects requests without a WebUI session.
 
 In **Tools → Options → RSS**, enable RSS, set refresh to 5 minutes, enable
 repack processing, leave smart episode filters empty, and keep auto-download
@@ -250,6 +254,14 @@ Auto-download was enabled on 2026-11-30 after the operator reviewed the feed.
 The 50 backlog items were marked read first, so only new releases are grabbed.
 Global settings that go with it: upload capped at 610 KiB/s (about 5 Mbps of
 Core's 10 Mbps uplink), DHT, PeX and LSD off as IPTorrents requires.
+
+qBittorrent has no setting that stops grabbing when free space runs low, and
+nothing caps grabs per day. The guards are the 20 GB size cap, the 14-day
+removal, and pre-allocation (`Session\Preallocation=true`, on since
+2026-12-01): each torrent reserves its full size when added, so one that does
+not fit fails immediately instead of filling the disk mid-download. Check
+`df -h /srv/data` after the first few days and drop categories if the steady
+state would not fit.
 
 Watch the first grabs in the authenticated WebUI: category `ipt-auto`, at most 5
 active downloads (global queue), files under `/data/torrents/ipt-auto`, and
