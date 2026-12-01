@@ -43,19 +43,26 @@ and bypasses UFW through Docker's iptables rules.
 
 ## Authentication & Trust Boundary
 
-- qBittorrent listens on loopback only. Disable `bypass_local_auth`; keep subnet-bypass enabled only for `127.0.0.1/32`, which covers the container-local healthcheck. Do not add the shared Compose gateway, LAN, or Tailscale ranges to the authentication-bypass list.
+- qBittorrent listens on loopback only. Disable `bypass_local_auth` and disable the subnet bypass entirely (`bypass_auth_subnet_whitelist_enabled=false`), so no address skips authentication. The container healthcheck, Uptime Kuma and Homepage fetch only `/`, the login page, which needs no session. Do not re-enable the bypass for the shared Compose gateway, LAN or Tailscale ranges.
 - Keep `web_ui_reverse_proxy_enabled` on, but trust only `127.0.0.1` in `web_ui_reverse_proxies_list`. The shared Compose gateway is not trusted; qBittorrent will not use forwarded client-IP headers from that peer. WebUI requests through the Tailscale Service must require the WebUI username and password.
 - Keep CSRF protection and Host header validation enabled. `web_ui_domain_list` must contain the exact qBittorrent service hostname plus the loopback hostnames used by health and monitoring probes; do not use `*`.
-- Core-local callers reaching the published host port are translated through Docker's bridge and do not receive the container-local `127.0.0.1/32` exception. They must authenticate.
-- Completely disabling the container-local `127.0.0.1/32` API bypass (issue #264) remains a separately authorized preference change.
+- Every API caller must authenticate, including Core-local callers on the published host port and processes inside the container (issue #264).
 
-These are desired preferences. They have not been applied on Core. After
-separate authorization, apply them through the authenticated WebUI. If the API
-is used, authenticate and send `POST /api/v2/app/setPreferences`; never put
-credentials in command arguments or logs.
+Applied on Core 2026-11-30. Unauthenticated `GET /api/v2/app/version` returned
+403 on the host port, with a forged `X-Forwarded-For: 127.0.0.1`, through the
+service gateway, over the tailnet and from inside the container; `/` returned
+200 and the container stayed healthy. Change preferences through the
+authenticated WebUI. If the API is used, authenticate and send
+`POST /api/v2/app/setPreferences`; never put credentials in command arguments
+or logs.
+
+The live `web_ui_reverse_proxies_list` is `127.0.0.1;172.16.23.1`, which also
+trusts the shared Compose gateway that the service gateway's traffic arrives
+from. With the bypass off this changes only which client IP qBittorrent logs
+and bans; the value below is still the intended one.
 
 ```json
-{"bypass_local_auth":false,"bypass_auth_subnet_whitelist_enabled":true,"bypass_auth_subnet_whitelist":"127.0.0.1/32","web_ui_reverse_proxy_enabled":true,"web_ui_reverse_proxies_list":"127.0.0.1","web_ui_csrf_protection_enabled":true,"web_ui_host_header_validation_enabled":true,"web_ui_domain_list":"qbittorrent.tailnet.example;127.0.0.1;localhost"}
+{"bypass_local_auth":false,"bypass_auth_subnet_whitelist_enabled":false,"web_ui_reverse_proxy_enabled":true,"web_ui_reverse_proxies_list":"127.0.0.1","web_ui_csrf_protection_enabled":true,"web_ui_host_header_validation_enabled":true,"web_ui_domain_list":"qbittorrent.tailnet.example;127.0.0.1;localhost"}
 ```
 
 After an authorized application, verify that unauthenticated requests through
@@ -220,7 +227,7 @@ expected to reject requests without credentials after the approved preferences
 are applied. The root-owned transfer monitor only checks transfer connectivity
 and is not a general-purpose API client.
 
-In **Tools → Options → RSS**, enable RSS, set refresh to 10 minutes, enable
+In **Tools → Options → RSS**, enable RSS, set refresh to 5 minutes, enable
 repack processing, leave smart episode filters empty, and keep auto-download
 disabled. Refresh the RSS view and inspect article titles in the WebUI only;
 never copy or export full article data because links can contain passkeys.
@@ -239,8 +246,10 @@ leave `mustContain` empty, and set `mustNotContain` to
 ratio limit `-2`, seeding time limit `20220`, inactive seeding time limit `-2`,
 and share-limit action `RemoveWithContent`.
 
-Keep RSS auto-download disabled until the operator has reviewed the dry-run titles and
-confirmed the freeleech filter. Only then enable auto-download in the WebUI.
+Auto-download was enabled on 2026-11-30 after the operator reviewed the feed.
+The 50 backlog items were marked read first, so only new releases are grabbed.
+Global settings that go with it: upload capped at 610 KiB/s (about 5 Mbps of
+Core's 10 Mbps uplink), DHT, PeX and LSD off as IPTorrents requires.
 
 Watch the first grabs in the authenticated WebUI: category `ipt-auto`, at most 5
 active downloads (global queue), files under `/data/torrents/ipt-auto`, and
