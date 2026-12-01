@@ -3,7 +3,8 @@
 This inventory defines the current small-state backup boundary relevant to
 issue [#226](https://github.com/KGBos/homelab-infra/issues/226). It describes
 what the repository's local backup currently captures. The Nexus Kopia off-host
-copy (`kopia-core-snapshot.sh`) stages the stamp's database dumps, encrypted
+copy (`kopia-core-snapshot.sh`) stages the stamp's database dumps (including the
+per-app SQLite copies in subdirectories), encrypted
 secrets, Git bundle, host-config snapshot, optional deployment metadata, manifest
 and checksums, but not the other app archives (their live appdata is snapshotted
 separately). That copy's restore remains undrilled. The source of truth for the generated stamp is

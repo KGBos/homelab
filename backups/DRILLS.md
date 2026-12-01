@@ -31,6 +31,27 @@ These are known and deliberate; do not treat them as passed.
 | Immich Kopia media recovery | Monthly isolated DB/representative-media drill passed 2026-10-17; full upload-root application recovery remains the quarterly drill. See the [recovery contract](./IMMICH-RECOVERY.md). |
 | `/etc/beszel-agent/{key,token}` | Outside the secrets archive; recreate by re-enrolling the agent. See [secrets inventory](https://github.com/KGBos/homelab-infra/blob/master/platform/secrets-inventory.md). |
 
+## 2026-11-30 — Vaultwarden restore from the Nexus Kopia appdata snapshot (passed)
+
+- **Artifact:** Kopia snapshot `k3c3579e…` of `leon@core:/srv/homelab/appdata`
+  (2026-11-30 12:01 PST), path `vaultwarden/`. Restored over the Kopia API
+  server on Nexus, so this is off-Core evidence, not a local stamp.
+- **Method:** `kopia snapshot restore` into a disposable drill directory, then
+  booted the running Vaultwarden image as a separate container
+  (`vaultwarden-drill`, loopback `:18222`, `restart: no`, signups off).
+- **Result:** 442 files restored (`db.sqlite3` with its WAL, `rsa_key.pem`,
+  icon cache). SQLite `integrity_check` ok. Counts: 1 user, 1294 live
+  ciphers, against 1296 in production, which had 2 later edits. The container
+  reached `healthy`; `/alive`, `/api/config` and `prelogin` returned `200`.
+  Production stayed healthy. Teardown removed the container and the restored
+  copy. Interactive login was not tested (agent must not handle the master
+  password).
+- **Found:** the off-site stamp set (`kopia-core-latest`) staged only
+  top-level dumps, so `vaultwarden/db.sqlite3` and the other per-app SQLite
+  copies were off-site only as live, possibly torn copies. Fixed in the same
+  change as this entry.
+- **Run by:** Claude Code, on Core.
+
 ## 2026-11-04 — Core automated recovery set isolated restore drill (passed)
 
 - **What was restored:** Core automated recovery set members restored and verified in isolated disposable scratch space:

@@ -67,12 +67,20 @@ fi
 [[ "$STAMP_NAME" > "$cutoff" ]] || \
   die "newest backup stamp $STAMP_NAME is older than ${MAX_AGE_HOURS}h"
 
-for expected in immich-postgres.dump paperless-postgres.dump open-webui.db beszel-data.db; do
+for expected in immich-postgres.dump paperless-postgres.dump open-webui.db beszel-data.db \
+  vaultwarden/db.sqlite3; do
   [[ -s "$LATEST/$expected" ]] || die "newest backup stamp is missing expected database dump $expected: $LATEST"
 done
 
 shopt -s nullglob
 files=("$LATEST"/*.dump "$LATEST"/*.db)
+# Per-app SQLite copies live one level down (vaultwarden/db.sqlite3,
+# uptime-kuma/kuma.db, actual-budget/...). Without them the off-site set holds
+# only a live, possibly torn copy of those databases in the appdata snapshot.
+while IFS= read -r -d '' file; do
+  files+=("$file")
+done < <(find "$LATEST" -mindepth 2 -type f ! -path "$LATEST/host-config/*" \
+  \( -name '*.db' -o -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.dump' \) -print0 | sort -z)
 if (( ${#files[@]} == 0 )); then
   die "newest backup stamp contains no database dumps: $LATEST"
 fi
@@ -87,8 +95,9 @@ checksum_lists_file() {
 }
 
 for file in "${files[@]}"; do
-  checksum_lists_file "${file##*/}" || \
-    die "newest backup stamp checksum manifest omits database dump ${file##*/}: $LATEST"
+  relative_path="${file#"$LATEST"/}"
+  checksum_lists_file "$relative_path" || \
+    die "newest backup stamp checksum manifest omits database dump $relative_path: $LATEST"
 done
 
 recovery_files=("$LATEST/secrets.tar.age" "$LATEST/homelab-infra.bundle" "$LATEST/MANIFEST.txt")
@@ -127,7 +136,12 @@ trap cleanup_staging EXIT
 
 STAGING_TMP="$(mktemp -d "$STAGING_PARENT/.kopia-core-latest.XXXXXX")" || \
   die "could not create temporary staging directory under $STAGING_PARENT"
-cp -a "${files[@]}" "$LATEST/secrets.tar.age" "$LATEST/homelab-infra.bundle" \
+for file in "${files[@]}"; do
+  relative_path="${file#"$LATEST"/}"
+  mkdir -p "$STAGING_TMP/$(dirname "$relative_path")"
+  cp -a "$file" "$STAGING_TMP/$relative_path"
+done
+cp -a "$LATEST/secrets.tar.age" "$LATEST/homelab-infra.bundle" \
   "$LATEST/MANIFEST.txt" "$LATEST/SHA256SUMS" "$STAGING_TMP"/
 cp -a "$LATEST/host-config" "$STAGING_TMP/"
 if [[ -e "$LATEST/deployment-metadata.tar.gz" ]]; then
