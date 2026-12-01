@@ -10,7 +10,7 @@ services:
       - /srv/homelab/secrets/vaultwarden/vaultwarden.env
     environment:
       DOMAIN: "https://vaultwarden.${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}"
-      SIGNUPS_ALLOWED: "true"
+      SIGNUPS_ALLOWED: "false"
       INVITATIONS_ALLOWED: "true"
       SHOW_PASSWORD_HINT: "false"
       TZ: America/Los_Angeles
