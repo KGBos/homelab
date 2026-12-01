@@ -1,23 +1,9 @@
 # source-cidr       protocol  port/range   comment
-100.64.0.0/10       tcp       7880         livekit-tailnet
-100.64.0.0/10       tcp       7881         livekit-tailnet
-100.64.0.0/10       udp       50000:60000  livekit-tailnet-media
-100.64.0.0/10       udp       3478         livekit-turn
-100.64.0.0/10       udp       30000:40000  livekit-turn-relay
-10.0.0.0/22         tcp       7880         livekit-lan
-10.0.0.0/22         tcp       7881         livekit-lan
-10.0.0.0/22         udp       50000:60000  livekit-lan-media
-10.0.0.0/22         udp       3478         livekit-turn-lan
-10.0.0.0/22         udp       30000:40000  livekit-turn-relay-lan
-100.64.0.0/10       udp       32768:60999  dograh-webrtc-tailnet
-10.0.0.0/22         udp       32768:60999  dograh-webrtc-lan
-172.16.0.0/12       tcp       8000         dograh-api-from-docker
-172.16.0.0/12       tcp       8188         comfy-proxy-from-docker
 100.64.0.0/10       tcp       445          smb-tailnet
 10.0.0.0/22         tcp       53           pihole-lan
 10.0.0.0/22         udp       53           pihole-lan
 10.0.0.0/22         tcp       22           ssh-lan-fallback
 
-# Baseline: deny incoming, allow outgoing, deny routed. Do not add the former
-# Coolify Docker-to-host SSH exceptions. Administrative SSH is via Tailscale.
-
+# Baseline: deny incoming, allow outgoing, deny routed. No Docker-to-host allow:
+# bridge containers do not reach host listeners. Do not add the former Coolify
+# Docker-to-host SSH exceptions. Administrative SSH is via Tailscale.
