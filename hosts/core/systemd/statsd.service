@@ -8,6 +8,8 @@ Type=simple
 ExecStart=/usr/local/bin/statsd
 Restart=always
 RestartSec=10
+StateDirectory=statsd
+Environment=HOME=/var/lib/statsd
 
 [Install]
 WantedBy=multi-user.target

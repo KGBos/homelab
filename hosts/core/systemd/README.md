@@ -27,7 +27,7 @@ not part of the repository baseline.
 | `srv-vault.mount` | Native Core Btrfs multi-disk vault filesystem (ProBox) | Host-generated mount |
 | `docker.service.d/override.conf` | Order Docker after Core storage mounts | Drop-in for distro `docker.service` |
 | `beszel-agent.service` | Send Core metrics to Beszel | Always on |
-| `statsd.service` | Third-party CPU-view agent | Always on |
+| `statsd.service` | Agent for the Stats macOS menu-bar app (remote monitoring) | Always on |
 | `homelab-kopia-proxy.service` | Loopback TCP relay for the Nexus Kopia Tailscale Service | Always on |
 
 The Restic and Kopia units are distinct, and so are the two Kopia
@@ -385,14 +385,25 @@ that all files are owned by the service user and writable, failing closed before
 fetch if unowned or root-owned files appear.
 The repository does not delete untracked units.
 
-`statsd.service` is an adopted third-party agent with an outbound MQTT/TLS
-channel and credentials outside the backup archive. Keep its binary
+`statsd.service` is the Linux agent of the Stats macOS menu-bar app
+(`system-stats.com`, developer Serhiy Mytrovtsiy). It publishes Core's CPU,
+memory and disk stats over MQTT/TLS so the Mac's Stats app shows them under
+Remote. Its remote control is disabled. It runs as root and reads
+`$HOME/.statsd/config.json`; the unit sets `HOME=/var/lib/statsd` (a root-owned
+`StateDirectory=`), so the config must not live under a user's home. The config
+is outside the backup archive. Before installing this unit over an older one,
+move the config into place:
+
+```bash
+sudo install -d -o root -g root -m 0700 /var/lib/statsd/.statsd
+sudo install -o root -g root -m 0600 <old-config> /var/lib/statsd/.statsd/config.json
+```
+
+Keep its binary
 `root:root 0755`; reinstall it with the operator account and sudo. It is not
 the packaged `gdu` disk-usage tool.
 
-The `1panel-agent.service` and `1panel-core.service` leftovers may remain
-installed but disabled. Cleanup is a separate authorized live operation; this
-repository only records the quarantine state.
+The 1Panel units and binaries were removed from Core on 2026-12-01.
 
 ## Deploy now
 
