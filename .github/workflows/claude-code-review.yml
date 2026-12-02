@@ -36,6 +36,10 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # OpenBot's app bots open most PRs in this repo. The action refuses
+          # bot actors by default, which fails this check before it reviews
+          # anything, so allow the two apps that actually push here.
+          allowed_bots: 'opencode-kgbos,openbot-build-kgbos'
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
           plugins: 'code-review@claude-code-plugins'
           prompt: '/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
