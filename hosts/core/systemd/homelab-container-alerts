@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Page ntfy when a Core container restarts or a process is killed for memory.
+#
+# Why: photos-server's worker was OOM-killed every night for a week and nobody
+# noticed. The container never restarted (Immich respawns its worker), so a
+# restart count alone misses it; the kernel log is the only witness.
+#
+# Reads only: the kernel and earlyoom journal, and `docker inspect`. The first
+# run records a baseline and pages nothing. State advances only after a page
+# succeeds, so a failed page is retried on the next run. The ntfy topic is a
+# credential: it reaches curl on stdin, never in arguments or logs.
+set -euo pipefail
+
+STATE_DIR="${STATE_DIRECTORY:-/var/lib/homelab-container-alerts}"
+NTFY_ENV="${NTFY_ENV:-/srv/homelab/secrets/uptime-kuma/ntfy.env}"
+CURSOR="$STATE_DIR/journal.cursor"
+COUNTS="$STATE_DIR/restart-counts.tsv"
+SINCE="$STATE_DIR/counts.since"         # UTC time of the run that wrote COUNTS
+DOCKER_DOWN="$STATE_DIR/docker-down"    # set while Docker is failing: page once
+DOCKER_TIMEOUT="${DOCKER_TIMEOUT:-30}"  # a hung dockerd must not block the page
+MAX_LINES=40
+
+mkdir -p "$STATE_DIR"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+alerts="$work/alerts"
+: >"$alerts"
+run_started="$(date -u +%Y-%m-%dT%H:%M:%S)"
+
+dock() { timeout "$DOCKER_TIMEOUT" docker "$@"; }
+
+container_name() { # <64-hex id> -> name, or the short id once it is gone
+  local name="" rc=0
+  # After one timeout, skip the rest: each would wait DOCKER_TIMEOUT again.
+  if [[ ! -e "$work/docker-hung" ]]; then
+    name="$(dock inspect -f '{{.Name}}' "$1" 2>/dev/null)" || rc=$?
+    ((rc == 124)) && : >"$work/docker-hung"
+  fi
+  name="${name#/}"
+  printf '%s' "${name:-${1:0:12}}"
+}
+
+page() { # <body file>
+  if [[ ! -r "$NTFY_ENV" ]]; then
+    logger -t homelab-container-alerts -- "ERROR: page skipped: missing ntfy env"
+    return 1
+  fi
+  local server topic
+  # Sibling pagers `source` this file, so accept an optional `export ` prefix.
+  server="$(sed -nE 's/^(export[[:space:]]+)?NTFY_SERVER=//p' "$NTFY_ENV" | tr -d "\"'")"
+  topic="$(sed -nE 's/^(export[[:space:]]+)?NTFY_TOPIC=//p' "$NTFY_ENV" | tr -d "\"'")"
+  if [[ -z "$server" || -z "$topic" ]]; then
+    logger -t homelab-container-alerts -- "ERROR: page skipped: NTFY_SERVER or NTFY_TOPIC empty"
+    return 1
+  fi
+  if ! printf 'url = "%s/%s"\n' "${server%/}" "$topic" | curl -fsS -m 15 -o /dev/null -K - \
+    -H "Title: Core: container restart or OOM kill" \
+    -H "Priority: high" \
+    -H "Tags: warning" \
+    --data-binary @"$1"; then
+    logger -t homelab-container-alerts -- "ERROR: ntfy page failed (topic not logged)"
+    return 1
+  fi
+}
+
+# --- memory kills: kernel OOM killer and earlyoom ----------------------------
+new_cursor="$work/cursor"
+journal=(journalctl _TRANSPORT=kernel + _SYSTEMD_UNIT=earlyoom.service
+  --cursor-file="$new_cursor" -o cat --no-pager)
+if [[ -s "$CURSOR" ]]; then
+  cp "$CURSOR" "$new_cursor"
+  "${journal[@]}" >"$work/journal"
+elif [[ -f "$CURSOR" ]]; then
+  # Empty cursor: the baseline found the filtered journal empty, so everything
+  # in it now is new. (A missing cursor re-baselines instead, so deleting it
+  # resets the pager rather than replaying history.)
+  "${journal[@]}" >"$work/journal"
+else
+  # Baseline: start at the end of the journal. `-n 0` shows no entry, and
+  # journalctl writes --cursor-file only for an entry it shows, so show (and
+  # discard) the newest one. An empty journal writes no cursor; see below.
+  "${journal[@]}" -n 1 >/dev/null
+  : >"$work/journal"
+fi
+
+while IFS= read -r line; do
+  case "$line" in
+    oom-kill:*)
+      task="?"
+      if [[ "$line" == *,task=* ]]; then
+        task="${line##*,task=}"
+        task="${task%%,*}"
+      fi
+      memcg=""
+      if [[ "$line" == *task_memcg=* ]]; then
+        memcg="${line##*task_memcg=}"
+        memcg="${memcg%%,*}"
+      fi
+      if [[ "$memcg" =~ docker-([0-9a-f]{64})\.scope ]]; then
+        where="container $(container_name "${BASH_REMATCH[1]}")"
+      else
+        where="${memcg##*/}"
+        where="${where:-host}"
+      fi
+      echo "OOM kill: $task in $where" >>"$alerts"
+      ;;
+    *"sending SIGTERM to process"* | *"sending SIGKILL to process"*)
+      # Drop the signal: a SIGTERM followed by a SIGKILL is one kill.
+      if [[ "$line" =~ to\ process\ ([0-9]+)(\ uid\ [0-9]+)?\ \"([^\"]*)\" ]]; then
+        echo "earlyoom: killed process ${BASH_REMATCH[1]}${BASH_REMATCH[2]} \"${BASH_REMATCH[3]}\"" >>"$alerts"
+      else
+        echo "earlyoom: killed process ${line#*to process }" >>"$alerts"
+      fi
+      ;;
+  esac
+done <"$work/journal"
+
+# --- container restarts (restart policy), keyed by container id --------------
+# A recreated container has a new id and starts at zero, so deploys never page;
+# a container first seen with a non-zero count pages only if it was created
+# after the run that wrote COUNTS (an older one merely dropped out of a partial
+# inspect, and its count is history).
+# A Docker failure (or timeout) keeps the previous counts, still pages the
+# memory kills found above, and fails the unit once per outage (OnFailure).
+docker_failed=0
+new_counts="$work/counts"
+: >"$new_counts"
+if ids="$(dock ps -aq --no-trunc)" && [[ ! -e "$work/docker-hung" ]]; then
+  if [[ -n "$ids" ]]; then
+    # A container removed between `ps` and `inspect` makes inspect exit non-zero;
+    # the rest are still printed.
+    # shellcheck disable=SC2086
+    dock inspect -f '{{.Id}}{{"\t"}}{{.RestartCount}}{{"\t"}}{{.Name}}{{"\t"}}{{.Created}}' $ids >"$new_counts" 2>/dev/null || true
+    [[ -s "$new_counts" ]] || docker_failed=1
+  fi
+else
+  docker_failed=1
+fi
+if ((docker_failed)); then
+  logger -t homelab-container-alerts -- "ERROR: docker ps/inspect failed or timed out; restart counts kept"
+  : >"$new_counts"
+  [[ -f "$COUNTS" ]] && cp "$COUNTS" "$new_counts"
+elif [[ -f "$COUNTS" ]]; then
+  since="$(cat "$SINCE" 2>/dev/null || true)"
+  while IFS=$'\t' read -r id count name created; do
+    old="$(awk -F'\t' -v id="$id" '$1 == id { print $2 }' "$COUNTS")"
+    if [[ -z "$old" ]]; then
+      # First seen: new only if created at or after the previous run started.
+      [[ -n "$since" && -n "$created" && ! "${created:0:19}" < "$since" ]] || continue
+    fi
+    if ((count > ${old:-0})); then
+      echo "Restart: ${name#/} restarted $((count - ${old:-0}))x (total $count)" >>"$alerts"
+    fi
+  done <"$new_counts"
+fi
+
+# --- page, then advance state -------------------------------------------------
+if [[ -s "$alerts" ]]; then
+  sort "$alerts" | uniq -c | sed -E 's/^ *1 //; s/^ *([0-9]+) (.*)$/\2 (x\1)/' >"$work/all"
+  head -n "$MAX_LINES" "$work/all" >"$work/body"
+  total="$(wc -l <"$work/all" | tr -d ' ')"
+  if ((total > MAX_LINES)); then
+    echo "…and $((total - MAX_LINES)) more; journalctl -t homelab-container-alerts" >>"$work/body"
+    # The page is cut; the journal keeps every line.
+    tail -n +"$((MAX_LINES + 1))" "$work/all" | while IFS= read -r msg; do
+      logger -t homelab-container-alerts -- "ALERT: $msg"
+    done
+  fi
+  while IFS= read -r msg; do
+    logger -t homelab-container-alerts -- "ALERT: $msg"
+  done <"$work/body"
+  page "$work/body" || exit 1
+fi
+# No cursor means the filtered journal has been empty so far: leave an empty
+# cursor so the next run reads it from the start rather than re-baselining.
+if [[ -f "$new_cursor" ]]; then
+  mv "$new_cursor" "$CURSOR"
+elif [[ ! -f "$CURSOR" ]]; then
+  : >"$CURSOR"
+fi
+if ((docker_failed == 0)); then
+  mv "$new_counts" "$COUNTS"
+  echo "$run_started" >"$SINCE"
+  if [[ -e "$DOCKER_DOWN" ]]; then
+    rm -f "$DOCKER_DOWN"
+    logger -t homelab-container-alerts -- "Docker answering again"
+  fi
+  exit 0
+fi
+# A baseline without Docker has no counts to record; the next run retries it.
+[[ -f "$COUNTS" ]] && mv "$new_counts" "$COUNTS"
+# Fail (and page via OnFailure) once per outage, not every 10 minutes.
+if [[ -e "$DOCKER_DOWN" ]]; then
+  logger -t homelab-container-alerts -- "Docker still failing; already paged"
+  exit 0
+fi
+: >"$DOCKER_DOWN"
+exit 1
