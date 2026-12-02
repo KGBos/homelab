@@ -18,6 +18,22 @@ keys, SSH keys, Docker credentials, or application secrets.
 - Host packages are patched by Debian `unattended-upgrades`; there is no
   repository-side maintenance controller.
 
+## Base OS
+
+Core runs MX Linux 25 on Debian 13 and boots to `multi-user.target`. The
+desktop was removed on 2026-12-01. Manage it over SSH or Cockpit.
+
+Keep `mx-system`, `mx-repo-list`, `mx-gpg-keys`, `mx-debian-firmware` and
+`grub-files-mx`. `mx-system` installs the udev rules that set Btrfs mount
+options and the swappiness and dirty-bytes sysctls. The others supply the
+apt sources, keys, firmware and boot menu. NetworkManager manages `eth0`.
+
+`unattended-upgrades` skips kernels, DKMS modules, GRUB and `mdadm`
+(`/etc/apt/apt.conf.d/51unattended-upgrades-blacklist`). Install those by hand
+with `sudo apt full-upgrade`, then reboot. Do it when
+`/var/run/reboot-required` exists or a kernel security notice applies. The
+previous kernel stays in the GRUB menu as a fallback.
+
 The panel services (`1panel-*`), Arcane, and Coolify are deliberately absent.
 Their retirement is a separate, reversible live operation; these files do not
 stop or delete anything by themselves.
