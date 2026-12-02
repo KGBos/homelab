@@ -1,0 +1,1100 @@
+#!/usr/bin/env python3
+"""Core-side host-maintenance controller primitives.
+
+Audit, record, and post-mutation verification share this control plane. The
+controller still has no wake, package-manager, or remote-shell mutation path.
+Platform probes are observation-driven: missing executor evidence is skipped
+rather than invented against a live host.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+from contextlib import ExitStack, contextmanager
+import datetime as dt
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lib.maintenance_protocol import (
+    AUTHORIZATION_TTL, REMOTE_APPLY_HOSTS, committed_policy_revision, plan_digest,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+POLICY = ROOT / "config/host-maintenance.json"
+SCHEMA = ROOT / "config/host-maintenance-result.schema.json"
+DEFAULT_STATE = Path("/var/lib/homelab/host-maintenance")
+SECRET_RE = re.compile(r"(?i)(token|secret|password|api[_-]?key)\s*[:=]\s*\S+")
+# Policy names the checks. This catalog only describes known adapters and which
+# platforms may own them. A check that is absent from a host's policy never runs.
+VERIFY_ADAPTERS = {
+    "dns-resolves": {
+        "platforms": ("ubuntu",),
+        "summary": "The declared DNS resolver answers for the configured probes",
+    },
+    "tailscale-reachable": {
+        "platforms": ("windows", "macos", "debian", "ubuntu"),
+        "summary": "Tailscale control-plane reachability",
+    },
+    "lan-reachable": {
+        "platforms": ("windows",),
+        "summary": "LAN reachability of the worker",
+    },
+    "ssh-returns": {
+        "platforms": ("windows",),
+        "summary": "SSH control channel returns",
+    },
+    "nvidia-smi": {
+        "platforms": ("windows",),
+        "summary": "nvidia-smi succeeds",
+    },
+    "gpu-visible": {
+        "platforms": ("windows",),
+        "summary": "expected GPU is visible",
+    },
+    "ollama-http": {
+        "platforms": ("windows",),
+        "summary": "Ollama HTTP endpoint responds",
+    },
+    "lm-studio-http": {
+        "platforms": ("windows",),
+        "summary": "LM Studio HTTP endpoint responds",
+    },
+    "sunshine-health": {
+        "platforms": ("windows",),
+        "summary": "Sunshine is healthy",
+    },
+    "comfyui-http": {
+        "platforms": ("windows",),
+        "summary": "ComfyUI HTTP endpoint responds",
+    },
+    "wsl-docker-workload": {
+        "platforms": ("windows",),
+        "summary": "owned WSL or Docker workload recovered",
+    },
+    "helix-smb": {
+        "platforms": ("macos",),
+        "summary": "Helix SMB share is mounted from Core",
+    },
+    "docker-health": {
+        "platforms": ("debian",),
+        "summary": "Docker engine is healthy",
+    },
+    "hl-status": {
+        "platforms": ("debian",),
+        "summary": "hl status reports the Core control plane",
+    },
+    "homepage-health": {
+        "platforms": ("debian",),
+        "summary": "Homepage responds on the intended path",
+    },
+}
+STUB_SKIP_MESSAGE = (
+    "platform probe unavailable; skipped until the host executor supplies evidence"
+)
+RESUMABLE_VERIFY_RESULTS = {"PATCHED_VERIFY_FAILED", "REBOOT_PENDING", "FAILED"}
+WAVE_STOP_RESULTS = {"FAILED", "PATCHED_VERIFY_FAILED"}
+OBSERVATION_MAX_AGE = dt.timedelta(minutes=15)
+OBSERVATION_CLOCK_SKEW = dt.timedelta(seconds=60)
+APPLY_AUTHORIZATION_TTL = AUTHORIZATION_TTL
+OBSERVATION_META = {
+    "host", "run_id", "observed_at", "probes", "reboot_performed", "boot_id",
+    "uptime_seconds",
+}
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def iso(ts: dt.datetime) -> str:
+    return ts.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_time(value: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def policy_revision() -> str:
+    return committed_policy_revision(ROOT)
+
+
+def load_policy() -> dict:
+    return json.loads(POLICY.read_text())
+
+
+def sanitize(message: str) -> str:
+    return SECRET_RE.sub(lambda m: m.group(1) + "=[REDACTED]", message)[:2048]
+
+
+# Decision 0008 result reports are validated here with a Python subset of JSON
+# Schema (type, const, enum, required, additionalProperties, items, minLength,
+# maxLength, pattern, format uuid/date-time, minimum, and allOf/if/then). Keep
+# this walker in the controller; do not share it with the core-baseline jq
+# subset (archive/audits/2026-10-21-schema-validators.md).
+def _is_type(value: object, expected: str) -> bool:
+    if expected == "null":
+        return value is None
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    raise RuntimeError(f"unsupported schema type: {expected}")
+
+
+def _validate_format(value: str, fmt: str, path: str) -> None:
+    try:
+        if fmt == "uuid":
+            uuid.UUID(value)
+        elif fmt == "date-time":
+            parsed = parse_time(value)
+            if parsed.tzinfo is None:
+                raise ValueError("timezone required")
+        else:
+            raise RuntimeError(f"unsupported schema format: {fmt}")
+    except ValueError as exc:
+        raise ValueError(f"{path}: invalid {fmt}") from exc
+
+
+def _matches_condition(value: object, schema: dict) -> bool:
+    try:
+        _validate_schema(value, schema, "$")
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_schema(value: object, schema: dict, path: str) -> None:
+    if "const" in schema and value != schema["const"]:
+        raise ValueError(f"{path}: must equal {schema['const']!r}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError(f"{path}: value is not allowed")
+
+    expected = schema.get("type")
+    if expected is not None:
+        allowed = [expected] if isinstance(expected, str) else expected
+        if not any(_is_type(value, kind) for kind in allowed):
+            raise ValueError(f"{path}: invalid type")
+
+    if isinstance(value, dict):
+        required = schema.get("required", [])
+        missing = [key for key in required if key not in value]
+        if missing:
+            raise ValueError(f"{path}: missing required field(s): {', '.join(missing)}")
+        properties = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            extra = sorted(set(value) - set(properties))
+            if extra:
+                raise ValueError(f"{path}: unexpected field(s): {', '.join(extra)}")
+        for key, child in properties.items():
+            if key in value:
+                _validate_schema(value[key], child, f"{path}.{key}")
+
+    if isinstance(value, list) and "items" in schema:
+        for index, item in enumerate(value):
+            _validate_schema(item, schema["items"], f"{path}[{index}]")
+
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            raise ValueError(f"{path}: string is too short")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            raise ValueError(f"{path}: string is too long")
+        if "pattern" in schema and re.fullmatch(schema["pattern"], value) is None:
+            raise ValueError(f"{path}: does not match required pattern")
+        if "format" in schema:
+            _validate_format(value, schema["format"], path)
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            raise ValueError(f"{path}: below minimum")
+
+    for rule in schema.get("allOf", []):
+        condition = rule.get("if")
+        if condition is None or _matches_condition(value, condition):
+            if "then" in rule:
+                _validate_schema(value, rule["then"], path)
+
+
+def validate_result(result: dict) -> None:
+    """Validate an executor result against the committed Decision 0008 schema."""
+    schema = json.loads(SCHEMA.read_text())
+    _validate_schema(result, schema, "$")
+
+
+def declared_checks(policy: dict, host: str) -> list[str]:
+    declared = policy["hosts"][host].get("verification", [])
+    if not isinstance(declared, list) or any(not isinstance(item, str) or not item for item in declared):
+        raise ValueError(f"{host} verification policy is invalid")
+    if not declared:
+        raise ValueError(f"{host} verification policy is empty")
+    unknown = [item for item in declared if item not in VERIFY_ADAPTERS]
+    if unknown:
+        raise ValueError(f"{host} declares unknown verification check(s): {', '.join(unknown)}")
+    platform = policy["hosts"][host]["platform"]
+    unsupported = [item for item in declared if platform not in VERIFY_ADAPTERS[item]["platforms"]]
+    if unsupported:
+        raise ValueError(
+            f"{host} declares checks not owned by the {platform} platform: {', '.join(unsupported)}"
+        )
+    return list(declared)
+
+
+def bind_observation(raw: dict, host: str, run_id: str) -> dict:
+    if not isinstance(raw, dict):
+        raise ValueError("observation file must be a JSON object")
+    required = ("host", "run_id", "observed_at")
+    missing = [key for key in required if key not in raw]
+    if missing:
+        raise ValueError("observation must bind host, run_id, and observed_at")
+    if raw.get("host") != host:
+        raise ValueError("observation host does not match")
+    if raw.get("run_id") != run_id:
+        raise ValueError("observation run_id does not match")
+    observed_at = parse_time(str(raw["observed_at"]))
+    age = now() - observed_at.astimezone(dt.timezone.utc)
+    if age > OBSERVATION_MAX_AGE:
+        raise ValueError("observation is stale")
+    if age < -OBSERVATION_CLOCK_SKEW:
+        raise ValueError("observation timestamp is in the future")
+    return raw
+
+
+def observation_for_check(host_obs: dict, check: str) -> dict | None:
+    if not isinstance(host_obs, dict):
+        return None
+    probes = host_obs.get("probes") if isinstance(host_obs.get("probes"), dict) else None
+    if probes is not None and check in probes:
+        row = probes[check]
+    elif check in host_obs and check not in OBSERVATION_META:
+        row = host_obs[check]
+    else:
+        return None
+    if isinstance(row, bool):
+        status = "pass" if row else "fail"
+        return {"status": status, "message": f"{check} succeeded" if row else f"{check} failed"}
+    if not isinstance(row, dict):
+        return {"status": "fail", "message": "probe observation is not an object"}
+    if "status" in row:
+        status = row.get("status")
+    elif "ok" in row:
+        status = "pass" if row.get("ok") is True else "fail"
+    else:
+        status = None
+    if status not in {"pass", "fail", "skipped", "pending"}:
+        return {"status": "fail", "message": "probe observation status is invalid"}
+    default = {
+        "pass": f"{check} succeeded",
+        "fail": f"{check} failed",
+        "skipped": f"{check} skipped",
+        "pending": f"{check} pending reboot",
+    }[status]
+    message = row.get("message") if isinstance(row.get("message"), str) and row.get("message") else default
+    return {"status": status, "message": sanitize(message)}
+
+
+def evaluate_checks(policy: dict, host: str, host_obs: dict, *, pending: bool) -> list[dict]:
+    rows = []
+    for check in declared_checks(policy, host):
+        if pending:
+            rows.append({"check": check, "status": "pending",
+                         "message": "verification deferred until approved reboot/resume"})
+            continue
+        observed = observation_for_check(host_obs, check)
+        if observed is None:
+            rows.append({"check": check, "status": "skipped", "message": STUB_SKIP_MESSAGE})
+            continue
+        rows.append({"check": check, "status": observed["status"], "message": observed["message"]})
+    return rows
+
+
+def mutation_occurred(result: dict) -> bool:
+    return any(item.get("status") == "applied" for item in result.get("changes", []))
+
+
+def verify_outcome(previous: dict, checks: list[dict], reboot_required: bool,
+                   reboot_performed: bool) -> tuple[str, list[dict]]:
+    if reboot_required and not reboot_performed:
+        return "REBOOT_PENDING", [{
+            "severity": "warning", "code": "REBOOT_PENDING",
+            "message": "Apply completed; declared verification waits for approved reboot/resume",
+        }]
+    if not checks:
+        return "FAILED", [{"severity": "error", "code": "VERIFY_POLICY_EMPTY",
+                           "message": "host policy declares no verification checks"}]
+    failed = [row for row in checks if row["status"] == "fail"]
+    unverified = [row for row in checks if row["status"] != "pass"]
+    if failed:
+        findings = [{"severity": "error", "code": "SERVICE_VERIFY_FAILED",
+                     "message": "one or more declared service checks failed after maintenance"}]
+        apply_failed_without_change = previous.get("result") == "FAILED" and not mutation_occurred(previous)
+        return ("FAILED" if apply_failed_without_change else "PATCHED_VERIFY_FAILED"), findings
+    if unverified:
+        return "FAILED", [{"severity": "error", "code": "VERIFY_INCOMPLETE",
+                           "message": "declared checks were skipped, pending, or missing evidence"}]
+    return "HEALTHY", []
+
+
+def recorded_boot_id(payload: dict) -> str | None:
+    boot_id = payload.get("boot_id")
+    if not isinstance(boot_id, str) or not boot_id.strip():
+        return None
+    return boot_id.strip()
+
+
+def carry_boot_id(existing: dict, result: dict) -> None:
+    if recorded_boot_id(result) is None and recorded_boot_id(existing) is not None:
+        result["boot_id"] = existing["boot_id"]
+
+
+def reboot_performed_from(previous: dict, host_obs: dict, cli_flag: bool) -> bool:
+    claimed = bool(host_obs.get("reboot_performed") or cli_flag)
+    if not claimed:
+        return False
+    observed = recorded_boot_id(host_obs)
+    if observed is None:
+        raise ValueError("reboot_performed requires boot_id evidence in the bound observation")
+    baseline = recorded_boot_id(previous)
+    if baseline is None:
+        raise ValueError("reboot_performed requires a pre-apply boot_id baseline")
+    if observed == baseline:
+        raise ValueError("reboot_performed boot_id matches the pre-apply baseline")
+    return True
+
+
+def host_waves(policy: dict, host: str) -> list[str]:
+    return sorted(
+        name for name, wave in policy.get("waves", {}).items()
+        if host in wave.get("members", {})
+    )
+
+
+@contextmanager
+def locked_wave(base: Path, name: str):
+    path = base / "waves" / f".{name}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as lock:
+        os.chmod(path, 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+@contextmanager
+def locked_run(base: Path, run_path: Path, waves: list[str]):
+    run_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = run_path.with_name(f".{run_path.stem}.lock")
+    # All apply and verify transitions take sorted wave locks before the run lock.
+    with ExitStack() as stack:
+        for name in waves:
+            stack.enter_context(locked_wave(base, name))
+        lock = stack.enter_context(lock_path.open("a+"))
+        os.chmod(lock_path, 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def wave_marker_path(base: Path, wave: str) -> Path:
+    return base / "waves" / f"{wave}.json"
+
+
+def load_wave_marker(base: Path, wave: str) -> dict | None:
+    path = wave_marker_path(base, wave)
+    if not path.exists():
+        return None
+    return json.loads(path.read_text())
+
+
+def wave_failure_from_history(base: Path, policy: dict, name: str) -> dict | None:
+    for host in policy["waves"][name].get("members", {}):
+        latest = latest_result(base, host)
+        if (latest and latest.get("phase") == "verify"
+                and latest.get("result") in WAVE_STOP_RESULTS):
+            return latest
+    return None
+
+
+def wave_block_state(base: Path, policy: dict, name: str) -> dict | None:
+    marker = load_wave_marker(base, name)
+    if marker and marker.get("stopped"):
+        return marker
+    failure = wave_failure_from_history(base, policy, name)
+    if failure is None:
+        return None
+    return {
+        "wave": name,
+        "stopped": True,
+        "stop_on_verify_failure": True,
+        "failed_host": failure["host"],
+        "failed_run_id": failure["run_id"],
+        "result": failure["result"],
+        "stopped_at": failure.get("finished_at"),
+        "derived_from_result": True,
+    }
+
+
+def should_stop_wave(result: dict) -> bool:
+    return result.get("phase") == "verify" and result.get("result") in WAVE_STOP_RESULTS
+
+
+def stop_waves(base: Path, policy: dict, result: dict) -> None:
+    host = result["host"]
+    for name, wave in policy.get("waves", {}).items():
+        members = wave.get("members", {})
+        if host not in members or not wave.get("stop_on_verify_failure"):
+            continue
+        atomic_write(wave_marker_path(base, name), {
+            "wave": name,
+            "stopped": True,
+            "stop_on_verify_failure": True,
+            "failed_host": host,
+            "failed_run_id": result["run_id"],
+            "result": result["result"],
+            "stopped_at": result.get("finished_at") or iso(now()),
+        })
+        invalidate_wave_peer_authorizations(base, policy, name, host)
+
+
+def describe_wave(base: Path, policy: dict, name: str) -> dict:
+    wave = policy["waves"][name]
+    members = dict(wave.get("members", {}))
+    with locked_wave(base, name):
+        marker = wave_block_state(base, policy, name)
+    stopped = bool(marker and marker.get("stopped"))
+    failed_host = marker.get("failed_host") if marker else None
+    blocked = sorted(host for host in members if stopped and host != failed_host)
+    return {
+        "wave": name,
+        "stopped": stopped,
+        "stop_on_verify_failure": bool(wave.get("stop_on_verify_failure")),
+        "members": members,
+        "failed_host": failed_host,
+        "failed_run_id": marker.get("failed_run_id") if marker else None,
+        "blocked_hosts": blocked,
+        "runtime_health_owner": policy.get("monitoring", {}).get("runtime_health_owner", "uptime-kuma"),
+    }
+
+
+def assert_wave_allows_apply(base: Path, policy: dict, host: str, result: dict | None = None) -> None:
+    if result is not None and result.get("result") in {"DEFERRED_OFFLINE", "DEFERRED_IN_USE"}:
+        return
+    for name in host_waves(policy, host):
+        marker = wave_block_state(base, policy, name)
+        if not marker or not marker.get("stopped"):
+            continue
+        if marker.get("failed_host") == host:
+            continue
+        raise ValueError(
+            f"wave {name} stopped after verification failure on {marker.get('failed_host')}"
+        )
+
+
+def authorization_path(base: Path, host: str, run_id: str) -> Path:
+    return base / "authorizations" / host / f"{run_id}.json"
+
+
+def consume_apply_authorization(base: Path, host: str, run_id: str) -> None:
+    path = authorization_path(base, host, run_id)
+    if path.exists():
+        path.unlink()
+
+
+def invalidate_wave_peer_authorizations(base: Path, policy: dict, name: str,
+                                        failed_host: str) -> None:
+    for host in policy["waves"][name].get("members", {}):
+        if host == failed_host:
+            continue
+        host_dir = base / "authorizations" / host
+        if not host_dir.is_dir():
+            continue
+        for path in host_dir.glob("*.json"):
+            try:
+                approval = json.loads(path.read_text())
+            except (OSError, ValueError):
+                approval = {}
+            # Begin and stop share the wave lock, so a consumed proof here
+            # started before this stop and stays as its record-time proof.
+            if isinstance(approval, dict) and isinstance(approval.get("consumed_at"), str):
+                continue
+            path.unlink()
+
+
+def safe_run_id(run_id: str) -> str:
+    """A run id is a single path segment; it names the state file.
+
+    `begin-apply` takes the id straight from argv, so a value carrying a
+    separator or `..` would build a path outside the authorization directory.
+    Refused before any path is formed.
+    """
+    separators = {"/", "\\", os.sep}
+    if os.altsep:
+        separators.add(os.altsep)
+    if not run_id or run_id in {".", ".."} or any(sep in run_id for sep in separators):
+        raise ValueError(f"RUN_ID_INVALID: run_id must be a single path segment, got {run_id!r}")
+    return run_id
+
+
+def sign_mainframe_start(approval: dict) -> dict:
+    key = Path(os.environ.get(
+        "HOST_MAINTENANCE_KEYRING_SIGNING_KEY_FILE",
+        "/etc/homelab/host-maintenance/mainframe-keyring-signing.pem",
+    ))
+    payload = json.dumps({
+        "purpose": "homelab.mainframe.keyring.begin-apply.v1",
+        **{field: approval[field] for field in (
+            "host", "run_id", "policy_revision", "plan_digest",
+            "authorized_at", "expires_at", "consumed_at",
+        )},
+    }, separators=(",", ":")).encode("utf-8")
+    try:
+        info = key.stat()
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_uid != os.geteuid()):
+            raise ValueError
+        modulus = subprocess.run(
+            ["openssl", "rsa", "-in", str(key), "-passin", "pass:", "-noout", "-modulus"],
+            input=b"", capture_output=True, check=True, timeout=5,
+        ).stdout.strip()
+        if not re.fullmatch(rb"Modulus=[89A-F][0-9A-F]{767}", modulus):
+            raise ValueError
+        signature = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", str(key), "-passin", "pass:",
+             "-sigopt", "rsa_padding_mode:pkcs1"],
+            input=payload, capture_output=True, check=True, timeout=5,
+        ).stdout
+        if len(signature) != 384:
+            raise ValueError
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError("MAINFRAME_SIGNING_FAILED: Core signing key or signer unavailable") from None
+    return {
+        "payload": base64.b64encode(payload).decode("ascii"),
+        "signature": base64.b64encode(signature).decode("ascii"),
+    }
+
+
+def begin_apply_authorization(base: Path, host: str, run_id: str) -> dict:
+    """Consume an authorization once, immediately before the adapter mutates.
+
+    The consumed_at stamp, not the clock at record time, is what proves the
+    apply was authorized: a run that starts inside the 15-minute window and
+    finishes after it must still be accepted. A second begin-apply for the same
+    record is refused, and an expired record cannot be begun at all.
+    """
+    run_id = safe_run_id(run_id)
+    policy = load_policy()
+    run_path = state_dir(base, host) / f"{run_id}.json"
+    path = authorization_path(base, host, run_id)
+    with locked_run(base, run_path, host_waves(policy, host)):
+        assert_wave_allows_apply(base, policy, host)
+        if not path.exists():
+            raise ValueError("APPLY_NOT_AUTHORIZED: no authorization record; run authorize-apply first")
+        approval = json.loads(path.read_text())
+        if approval.get("host") != host or approval.get("run_id") != run_id:
+            raise ValueError("APPLY_NOT_AUTHORIZED: authorization does not match this run")
+        if host in REMOTE_APPLY_HOSTS or host == "mainframe":
+            planned = json.loads(run_path.read_text()) if run_path.exists() else {}
+            if (planned.get("phase") != "plan"
+                    or approval.get("plan_digest") != planned.get("plan_digest")
+                    or planned.get("policy_revision") != policy_revision()
+                    or (host in REMOTE_APPLY_HOSTS
+                        and approval.get("policy_revision") != planned.get("policy_revision"))):
+                raise ValueError("APPLY_NOT_AUTHORIZED: authorization does not match the current plan")
+        expires = approval.get("expires_at")
+        if not isinstance(expires, str):
+            raise ValueError("APPLY_NOT_AUTHORIZED: authorization is missing expires_at")
+        if approval.get("consumed_at"):
+            raise ValueError("APPLY_AUTHORIZATION_CONSUMED: this authorization was already consumed")
+        consumed_at = now()
+        if parse_time(expires) <= consumed_at:
+            raise ValueError("APPLY_AUTHORIZATION_EXPIRED: authorization expired before apply began")
+        approval["consumed_at"] = iso(consumed_at)
+        deliverable = approval
+        if host == "mainframe":
+            changes = planned.get("changes", [])
+            if (planned.get("host") != host or planned.get("run_id") != run_id
+                    or len(changes) != 1 or changes[0].get("artifact") != "python-keyring"
+                    or changes[0].get("action") != "install-exact-keyring-lock"
+                    or plan_digest(changes) != planned.get("plan_digest")):
+                raise ValueError("APPLY_NOT_AUTHORIZED: expected the exact Mainframe keyring plan")
+            authorized_at = parse_time(approval["authorized_at"])
+            if authorized_at > consumed_at or parse_time(expires) - authorized_at > APPLY_AUTHORIZATION_TTL:
+                raise ValueError("APPLY_NOT_AUTHORIZED: invalid Mainframe grant window")
+            approval["policy_revision"] = planned["policy_revision"]
+            deliverable = sign_mainframe_start(approval)
+        atomic_write(path, approval)
+    return deliverable
+
+
+def assert_apply_authorized(base: Path, result: dict) -> None:
+    if result.get("result") in {"DEFERRED_OFFLINE", "DEFERRED_IN_USE"}:
+        return
+    path = authorization_path(base, result["host"], result["run_id"])
+    if not path.exists():
+        raise ValueError("APPLY_NOT_AUTHORIZED: no authorization record; run authorize-apply first")
+    approval = json.loads(path.read_text())
+    if (approval.get("host") != result["host"] or approval.get("run_id") != result["run_id"]
+            or approval.get("plan_digest") != result.get("plan_digest")):
+        raise ValueError("APPLY_NOT_AUTHORIZED: authorization does not match this run")
+    if (result["host"] in REMOTE_APPLY_HOSTS
+            or (result["host"] == "mainframe" and "policy_revision" in approval)):
+        if approval.get("policy_revision") != result["policy_revision"]:
+            raise ValueError("APPLY_NOT_AUTHORIZED: authorization does not match the run policy")
+    expires = approval.get("expires_at")
+    if not isinstance(expires, str):
+        raise ValueError("APPLY_NOT_AUTHORIZED: authorization is missing expires_at")
+    consumed = approval.get("consumed_at")
+    if not isinstance(consumed, str):
+        raise ValueError(
+            "APPLY_NOT_AUTHORIZED: apply was not begun; run begin-apply before mutating")
+    if parse_time(consumed) > parse_time(expires):
+        raise ValueError("APPLY_AUTHORIZATION_EXPIRED: apply began after the authorization expired")
+
+
+def state_dir(base: Path, host: str) -> Path:
+    return base / "runs" / host
+
+
+def atomic_write(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(payload, sort_keys=True, indent=2) + "\n"
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=path.parent, text=True)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def latest_result(base: Path, host: str) -> dict | None:
+    latest = base / "latest" / f"{host}.json"
+    if not latest.exists():
+        return None
+    return json.loads(latest.read_text())
+
+
+def latest_failure(base: Path, host: str) -> dict | None:
+    marker = base / "failures" / f"{host}.json"
+    if not marker.exists():
+        return None
+    payload = json.loads(marker.read_text())
+    if payload.get("host") != host or not isinstance(payload.get("occurred_at"), str):
+        return None
+    if not re.fullmatch(r"[A-Z0-9_]+", str(payload.get("failure_code", ""))):
+        return None
+    parse_time(payload["occurred_at"])
+    return payload
+
+
+def latest_order(result: dict) -> tuple[dt.datetime, str, int]:
+    finished = result.get("finished_at")
+    finished_at = parse_time(finished) if isinstance(finished, str) else dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    phase_order = {"check": 0, "plan": 1, "apply": 2, "verify": 3}.get(result.get("phase"), -1)
+    return finished_at, str(result.get("run_id", "")), phase_order
+
+
+def update_latest(base: Path, result: dict) -> None:
+    latest_dir = base / "latest"
+    latest_dir.mkdir(parents=True, exist_ok=True)
+    latest_path = latest_dir / f"{result['host']}.json"
+    lock_path = latest_dir / f".{result['host']}.lock"
+    # Different runs share this pointer. Serialize compare-and-replace so an
+    # older replay cannot regress freshness after a newer run is stored.
+    with lock_path.open("a+") as lock:
+        os.chmod(lock_path, 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        current = latest_result(base, result["host"])
+        if current is not None and latest_order(current) >= latest_order(result):
+            return
+        atomic_write(latest_path, result)
+
+
+def validate_identity(existing: dict, result: dict) -> None:
+    run_id = result["run_id"]
+    revision = result["policy_revision"]
+    if existing.get("run_id") != run_id:
+        raise ValueError("run_id mismatch")
+    if existing.get("policy_revision") != revision:
+        raise ValueError("policy revision mismatch for known run_id")
+    if existing.get("host") != result.get("host"):
+        raise ValueError("host mismatch for known run_id")
+
+
+def persist(base: Path, result: dict) -> None:
+    # This is the authoritative persistence boundary. Validate the complete
+    # versioned contract before deriving paths or writing history/latest state.
+    validate_result(result)
+    if result["phase"] == "plan":
+        expected_digest = plan_digest(result["changes"])
+        if result["plan_digest"] != expected_digest:
+            raise ValueError("plan digest does not match canonical changes")
+    raw = json.dumps(result)
+    if SECRET_RE.search(raw):
+        raise ValueError("refusing to persist secret-like material")
+    policy = load_policy()
+    run_path = state_dir(base, result["host"]) / f"{result['run_id']}.json"
+    waves = host_waves(policy, result["host"]) if result["phase"] in {"apply", "verify"} else []
+    with locked_run(base, run_path, waves):
+        persist_locked(base, result, run_path, policy)
+
+
+def persist_locked(base: Path, result: dict, run_path: Path, policy: dict) -> None:
+    consume_auth = False
+    if run_path.exists():
+        existing = json.loads(run_path.read_text())
+        validate_identity(existing, result)
+        old_phase = existing.get("phase")
+        new_phase = result.get("phase")
+        old_digest = existing.get("plan_digest")
+        new_digest = result.get("plan_digest")
+        old_resume = existing.get("resume_generation", 0)
+        new_resume = result.get("resume_generation", 0)
+
+        # Identical-phase replay is idempotent and cannot replace digest,
+        # evidence, or resume generation. Verify may resume once after a
+        # failed or reboot-deferred result.
+        if old_phase == new_phase:
+            if old_digest != new_digest:
+                raise ValueError("plan digest mismatch for replayed run_id")
+            if new_phase != "verify" or new_resume == old_resume:
+                if new_resume != old_resume:
+                    raise ValueError("resume generation mismatch for replayed run_id")
+                if should_stop_wave(existing):
+                    stop_waves(base, policy, existing)
+                update_latest(base, existing)
+                return
+            if new_resume != old_resume + 1:
+                raise ValueError("resume generation may only increase by one")
+            if existing.get("result") not in RESUMABLE_VERIFY_RESULTS:
+                raise ValueError("successful verify may only be replayed")
+            result["started_at"] = existing["started_at"]
+            if recorded_boot_id(existing) is not None:
+                result["boot_id"] = existing["boot_id"]
+        elif old_phase == "check" and old_digest is None and new_phase == "plan":
+            result["started_at"] = existing["started_at"]
+            carry_boot_id(existing, result)
+        elif old_phase == "plan" and new_phase == "apply":
+            if not old_digest or old_digest != new_digest:
+                raise ValueError("plan digest mismatch for apply")
+            if new_resume != old_resume:
+                raise ValueError("apply may not change resume generation")
+            result["started_at"] = existing["started_at"]
+            carry_boot_id(existing, result)
+            if result.get("reboot_required") and recorded_boot_id(result) is None:
+                raise ValueError("reboot_required apply must record a pre-apply boot_id")
+            assert_apply_authorized(base, result)
+            consume_auth = True
+        elif old_phase == "apply" and new_phase == "verify":
+            if not old_digest or old_digest != new_digest:
+                raise ValueError("plan digest mismatch for verify")
+            if new_resume < old_resume or new_resume > old_resume + 1:
+                raise ValueError("resume generation may only stay or increase by one")
+            result["started_at"] = existing["started_at"]
+            if recorded_boot_id(existing) is not None:
+                result["boot_id"] = existing["boot_id"]
+        else:
+            raise ValueError("known run_id permits only check-to-plan-to-apply-to-verify progression or identical replay")
+    elif result.get("phase") != "check":
+        raise ValueError("unknown run_id may only begin with the check phase")
+    if should_stop_wave(result):
+        stop_waves(base, policy, result)
+    atomic_write(run_path, result)
+    if consume_auth:
+        consume_apply_authorization(base, result["host"], result["run_id"])
+    update_latest(base, result)
+
+
+def result_for_observation(host: str, revision: str, observation: dict, run_id: str | None = None) -> dict:
+    started = now()
+    online = observation.get("online")
+    in_use = bool(observation.get("in_use", False))
+    updates = bool(observation.get("updates_available", False))
+    approval = bool(observation.get("approval_required", False))
+    reboot = bool(observation.get("reboot_required", False))
+    failure = observation.get("failure")
+
+    # Check-phase reboot observations stay in the report field; REBOOT_PENDING
+    # is reserved for an applied run whose verification awaits reboot.
+    if failure:
+        state = "FAILED"
+    elif online is False:
+        state = "DEFERRED_OFFLINE"
+    elif in_use:
+        state = "DEFERRED_IN_USE"
+    elif approval:
+        state = "APPROVAL_REQUIRED"
+    elif updates:
+        state = "UPDATE_AVAILABLE"
+    else:
+        state = "HEALTHY"
+
+    findings = []
+    if failure:
+        findings.append({"severity": "error", "code": "AUDIT_FAILED", "message": sanitize(str(failure))})
+    if reboot:
+        findings.append({"severity": "warning", "code": "REBOOT_REQUIRED_EXTERNAL",
+                         "message": "A pre-existing reboot-required signal was observed; this check did not apply updates or authorize a reboot"})
+    return {
+        "schema_version": 1,
+        "host": host,
+        "run_id": run_id or str(uuid.uuid4()),
+        "policy_revision": revision,
+        "plan_digest": None,
+        "started_at": iso(started),
+        "finished_at": iso(now()),
+        "phase": "check",
+        "result": state,
+        "resume_generation": 0,
+        "changes": [],
+        "reboot_required": reboot,
+        "reboot_performed": False,
+        "findings": findings,
+        "verification": [],
+    }
+
+
+def freshness_state(policy: dict, previous: dict | None, host: str, at: dt.datetime,
+                    failure: dict | None = None) -> dict:
+    thresholds = policy["hosts"][host]["freshness"]
+    if failure is not None:
+        failed_at = parse_time(failure["occurred_at"])
+        previous_at = parse_time(previous["finished_at"]) if previous and previous.get("finished_at") else None
+        if previous_at is None or failed_at > previous_at:
+            age = max(0.0, (at - failed_at).total_seconds() / 3600)
+            return {"host": host, "state": "FAILED", "age_hours": round(age, 2),
+                    "critical": True, "failure_code": failure["failure_code"],
+                    "reboot_required": previous.get("reboot_required") if previous else None}
+    if previous is None or previous.get("finished_at") is None:
+        return {"host": host, "state": "STALE_AUDIT", "age_hours": None,
+                "critical": True,
+                "reboot_required": previous.get("reboot_required") if previous else None}
+    age = max(0.0, (at - parse_time(previous["finished_at"])).total_seconds() / 3600)
+    reboot = previous.get("reboot_required", False)
+    if age > thresholds["stale_after_hours"]:
+        return {"host": host, "state": "STALE_AUDIT", "age_hours": round(age, 2),
+                "critical": age > thresholds["critical_after_hours"],
+                "reboot_required": reboot}
+    return {"host": host, "state": previous["result"], "age_hours": round(age, 2),
+            "critical": False, "reboot_required": reboot}
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    revision = policy_revision()
+    base = Path(args.state_dir)
+    observations = {}
+    if args.observation_file:
+        observations = json.loads(Path(args.observation_file).read_text())
+    hosts = [args.host] if args.host else list(policy["hosts"])
+    output = []
+    for host in hosts:
+        if host not in policy["hosts"]:
+            raise ValueError(f"unknown host: {host}")
+        if host in observations:
+            result = result_for_observation(host, revision, observations[host])
+            persist(base, result)
+            output.append(result)
+        else:
+            # A scheduled audit without executor evidence is deliberately
+            # read-only: evaluate freshness only, never manufacture host facts.
+            output.append(freshness_state(policy, latest_result(base, host), host, now(),
+                                          latest_failure(base, host)))
+    print(json.dumps(output, sort_keys=True, indent=2))
+    return 0
+
+
+def cmd_record(args: argparse.Namespace) -> int:
+    payload = json.loads(Path(args.result).read_text())
+    revision = policy_revision()
+    if payload.get("policy_revision") != revision:
+        raise ValueError("result policy revision is stale or invalid")
+    persist(Path(args.state_dir), payload)
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    revision = policy_revision()
+    base = Path(args.state_dir)
+    host = args.host
+    if args.run_id:
+        path = state_dir(base, host) / f"{args.run_id}.json"
+        if not path.exists():
+            raise ValueError("unknown run_id")
+        previous = json.loads(path.read_text())
+    else:
+        previous = latest_result(base, host)
+        if previous is None:
+            raise ValueError("no prior run to verify")
+    if previous.get("host") != host:
+        raise ValueError("host mismatch for run")
+    if previous.get("policy_revision") != revision:
+        raise ValueError("result policy revision is stale or invalid")
+    if previous.get("phase") not in {"apply", "verify"}:
+        raise ValueError("verification follows apply")
+    if previous.get("finished_at") is None:
+        raise ValueError("cannot verify an in-progress apply")
+    if previous.get("result") in {"DEFERRED_OFFLINE", "DEFERRED_IN_USE"}:
+        raise ValueError("deferred runs do not enter verification")
+
+    host_obs: dict = {}
+    if args.observation_file:
+        raw = json.loads(Path(args.observation_file).read_text())
+        host_obs = bind_observation(raw, host, previous["run_id"])
+    reboot_performed = reboot_performed_from(previous, host_obs, args.reboot_performed)
+    reboot_required = bool(previous.get("reboot_required"))
+    pending = reboot_required and not reboot_performed
+    checks = evaluate_checks(policy, host, host_obs, pending=pending)
+    state, extra_findings = verify_outcome(previous, checks, reboot_required, reboot_performed)
+
+    resume = int(previous.get("resume_generation", 0))
+    if previous.get("phase") == "verify":
+        identical = (
+            previous.get("result") == state
+            and previous.get("verification") == checks
+            and bool(previous.get("reboot_performed")) == reboot_performed
+        )
+        if identical:
+            persist(base, previous)
+            print(json.dumps(previous, sort_keys=True, indent=2))
+            return 2 if previous.get("result") in WAVE_STOP_RESULTS else 0
+        if previous.get("result") not in RESUMABLE_VERIFY_RESULTS:
+            raise ValueError("successful verify may only be replayed")
+        resume += 1
+
+    findings = list(previous.get("findings", []))
+    findings.extend(extra_findings)
+    payload = {
+        "schema_version": 1,
+        "host": host,
+        "run_id": previous["run_id"],
+        "policy_revision": revision,
+        "plan_digest": previous["plan_digest"],
+        "started_at": previous["started_at"],
+        "finished_at": iso(now()),
+        "phase": "verify",
+        "result": state,
+        "resume_generation": resume,
+        "changes": previous.get("changes", []),
+        "reboot_required": reboot_required,
+        "reboot_performed": reboot_performed,
+        "findings": findings,
+        "verification": checks,
+    }
+    if recorded_boot_id(previous) is not None:
+        payload["boot_id"] = previous["boot_id"]
+    persist(base, payload)
+    print(json.dumps(payload, sort_keys=True, indent=2))
+    return 2 if state in WAVE_STOP_RESULTS else 0
+
+
+def cmd_authorize_apply(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    revision = policy_revision()
+    base = Path(args.state_dir)
+    host = args.host
+    run_id = safe_run_id(args.run_id)
+    run_path = state_dir(base, host) / f"{run_id}.json"
+    path = authorization_path(base, host, run_id)
+    with locked_run(base, run_path, host_waves(policy, host)):
+        if not run_path.exists():
+            raise ValueError("unknown run_id")
+        planned = json.loads(run_path.read_text())
+        if planned.get("host") != host:
+            raise ValueError("host mismatch for run")
+        if planned.get("policy_revision") != revision:
+            raise ValueError("result policy revision is stale or invalid")
+        if planned.get("phase") != "plan":
+            raise ValueError("authorize-apply requires a planned run")
+        assert_wave_allows_apply(base, policy, host)
+        if path.exists() and json.loads(path.read_text()).get("consumed_at"):
+            raise ValueError("APPLY_AUTHORIZATION_CONSUMED: this authorization was already consumed")
+        authorized_at = now()
+        approval = {
+            "host": host,
+            "run_id": run_id,
+            "plan_digest": planned["plan_digest"],
+            "authorized_at": iso(authorized_at),
+            "expires_at": iso(authorized_at + APPLY_AUTHORIZATION_TTL),
+        }
+        if host in REMOTE_APPLY_HOSTS:
+            approval["policy_revision"] = revision
+        atomic_write(path, approval)
+    print(json.dumps(approval, sort_keys=True, indent=2))
+    return 0
+
+
+def cmd_begin_apply(args: argparse.Namespace) -> int:
+    approval = begin_apply_authorization(Path(args.state_dir), args.host, args.run_id)
+    print(json.dumps(approval, sort_keys=True, indent=2))
+    return 0
+
+
+def cmd_wave_status(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    name = args.wave
+    if name not in policy.get("waves", {}):
+        raise ValueError(f"unknown wave: {name}")
+    print(json.dumps(describe_wave(Path(args.state_dir), policy, name), sort_keys=True, indent=2))
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--state-dir", default=os.environ.get("HOST_MAINTENANCE_STATE_DIR", str(DEFAULT_STATE)))
+    sub = parser.add_subparsers(dest="command", required=True)
+    audit = sub.add_parser("audit", help="evaluate read-only audit evidence/freshness")
+    audit.add_argument("--host", choices=["mainframe", "colossus", "nexus", "core"])
+    audit.add_argument("--observation-file", help="JSON host observations from platform executors")
+    audit.set_defaults(func=cmd_audit)
+    record = sub.add_parser("record", help="persist a contract-shaped phase result")
+    record.add_argument("result")
+    record.set_defaults(func=cmd_record)
+    verify = sub.add_parser("verify", help="evaluate declared post-maintenance service checks")
+    verify.add_argument("--host", required=True, choices=["mainframe", "colossus", "nexus", "core", "liteflix-server"])
+    verify.add_argument("--run-id", help="existing run UUID; defaults to the host's latest result")
+    verify.add_argument("--observation-file", help="JSON probe evidence from platform executors")
+    verify.add_argument("--reboot-performed", action="store_true",
+                        help="resume verification after an approved reboot")
+    verify.set_defaults(func=cmd_verify)
+    authorize = sub.add_parser("authorize-apply",
+                               help="pre-apply gate: take the wave lock and refuse a stopped wave")
+    authorize.add_argument("--host", required=True, choices=["mainframe", "colossus", "nexus", "core", "liteflix-server"])
+    authorize.add_argument("--run-id", required=True, help="planned run UUID")
+    authorize.set_defaults(func=cmd_authorize_apply)
+    begin = sub.add_parser("begin-apply",
+                           help="consume the apply authorization once, before mutation starts")
+    begin.add_argument("--host", required=True, choices=["mainframe", "colossus", "nexus", "core", "liteflix-server"])
+    begin.add_argument("--run-id", required=True, help="planned run UUID")
+    begin.set_defaults(func=cmd_begin_apply)
+    wave = sub.add_parser("wave-status", help="report canary-wave stop state after verification")
+    wave.add_argument("--wave", default="gpu-workers")
+    wave.set_defaults(func=cmd_wave_status)
+    args = parser.parse_args()
+    try:
+        return args.func(args)
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+        print(f"host-maintenance-controller: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

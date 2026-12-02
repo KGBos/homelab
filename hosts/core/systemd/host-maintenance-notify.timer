@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule host-maintenance ntfy evaluation
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+Unit=host-maintenance-notify.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,444 @@
+{
+  "schema_version": 1,
+  "policy_revision_source": "git-commit-of-policy-file",
+  "state_vocabulary": [
+    "HEALTHY",
+    "UPDATE_AVAILABLE",
+    "APPROVAL_REQUIRED",
+    "REBOOT_PENDING",
+    "DEFERRED_OFFLINE",
+    "DEFERRED_IN_USE",
+    "STALE_AUDIT",
+    "FAILED",
+    "PATCHED_VERIFY_FAILED"
+  ],
+  "artifact_classes": [
+    "os-security",
+    "os-quality",
+    "package-managed-app",
+    "control-channel",
+    "gpu-driver",
+    "workload-managed",
+    "manual/unsupported"
+  ],
+  "rollback_modes": [
+    "automatic",
+    "operator-procedure",
+    "none"
+  ],
+  "generic_mutation_classes": [
+    "os-security",
+    "os-quality",
+    "package-managed-app"
+  ],
+  "monitoring": {
+    "runtime_health_owner": "uptime-kuma",
+    "maintenance_notifications": "ntfy",
+    "routine_success": "quiet",
+    "deferred_offline_alert": false,
+    "deferred_in_use_alert": false,
+    "notify_on_results": [
+      "FAILED",
+      "PATCHED_VERIFY_FAILED"
+    ],
+    "notify_on_critical_stale": true,
+    "quiet_results": [
+      "HEALTHY",
+      "UPDATE_AVAILABLE",
+      "APPROVAL_REQUIRED",
+      "REBOOT_PENDING",
+      "STALE_AUDIT"
+    ],
+    "ntfy_priority": 5,
+    "ntfy_env": "/run/host-maintenance/ntfy.env"
+  },
+  "waves": {
+    "gpu-workers": {
+      "soak_hours": 24,
+      "stop_on_verify_failure": true,
+      "members": {
+        "mainframe": "preferred-canary",
+        "colossus": "secondary"
+      }
+    }
+  },
+  "hosts": {
+    "mainframe": {
+      "platform": "windows",
+      "allow_wake": true,
+      "allow_reboot": false,
+      "freshness": {
+        "stale_after_hours": 168,
+        "critical_after_hours": 336
+      },
+      "eligibility_gates": [
+        "maintenance-lock",
+        "disk-space",
+        "pending-reboot-conflict",
+        "maintenance-denied-marker",
+        "active-interactive-session",
+        "active-sunshine-stream",
+        "active-gpu-workload"
+      ],
+      "artifacts": [
+        {
+          "id": "windows-quality-updates",
+          "class": "os-quality",
+          "owner": "host-maintenance",
+          "adapter": "windows-update",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "approved-winget-packages",
+          "class": "package-managed-app",
+          "owner": "host-maintenance",
+          "adapter": "winget-upgrade-except",
+          "execution_context": "leonk",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure",
+          "exclusions_source": "workers/windows-maintenance/winget-update-policy.json",
+          "implemented": false,
+          "tracking": "https://github.com/KGBos/homelab-infra/issues/692",
+          "constraints": [
+            "upgrade-all-except-denylist",
+            "user-context-only",
+            "adapter-not-implemented"
+          ]
+        },
+        {
+          "id": "python-keyring",
+          "class": "package-managed-app",
+          "owner": "host-maintenance",
+          "adapter": "python-user-keyring",
+          "execution_context": "leonk",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure",
+          "source": "https://pypi.org/simple",
+          "requirements": "workers/windows-maintenance/keyring/requirements.lock",
+          "python": {
+            "version": "3.10",
+            "path": "C:\\Users\\leonk\\AppData\\Local\\Programs\\Python\\Python310\\python.exe"
+          },
+          "approved_packages": [
+            "backports-tarfile==1.2.0",
+            "importlib-metadata==9.0.1",
+            "jaraco-classes==3.4.0",
+            "jaraco-context==6.1.2",
+            "jaraco-functools==4.6.0",
+            "keyring==25.6.0",
+            "more-itertools==11.1.0",
+            "pywin32-ctypes==0.2.3",
+            "zipp==4.1.2"
+          ],
+          "eligibility": {
+            "minimum_idle_seconds": 900,
+            "minimum_free_bytes": 5368709120,
+            "sunshine_stream_tcp_ports": [
+              47984,
+              47989,
+              48010,
+              48012,
+              48013
+            ]
+          },
+          "constraints": [
+            "exact-lock-only",
+            "require-hashes",
+            "pypi-only",
+            "user-install-only",
+            "no-admin",
+            "interactive-session-only",
+            "active-sunshine-stream-gate",
+            "active-gpu-workload-gate",
+            "disposable-credential-round-trip"
+          ]
+        },
+        {
+          "id": "tailscale",
+          "class": "control-channel",
+          "owner": "host-maintenance",
+          "adapter": "control-channel",
+          "apply": "late-in-run",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "openssh",
+          "class": "control-channel",
+          "owner": "host-maintenance",
+          "adapter": "control-channel",
+          "apply": "late-in-run",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "nvidia-driver",
+          "class": "gpu-driver",
+          "owner": "host-maintenance",
+          "adapter": "nvidia-explicit",
+          "apply": "explicit-approval",
+          "rollback": "operator-procedure",
+          "desired": {
+            "channel": null,
+            "version": null
+          }
+        },
+        {
+          "id": "workload-managed",
+          "class": "workload-managed",
+          "owner": "workload-deployment",
+          "adapter": "report-only",
+          "apply": "never",
+          "rollback": "none"
+        }
+      ],
+      "verification": [
+        "tailscale-reachable",
+        "ssh-returns",
+        "nvidia-smi",
+        "gpu-visible",
+        "ollama-http",
+        "sunshine-health"
+      ]
+    },
+    "colossus": {
+      "platform": "windows",
+      "allow_wake": false,
+      "allow_reboot": false,
+      "freshness": {
+        "stale_after_hours": 336,
+        "critical_after_hours": 720
+      },
+      "eligibility_gates": [
+        "maintenance-lock",
+        "disk-space",
+        "pending-reboot-conflict",
+        "maintenance-denied-marker",
+        "active-interactive-session",
+        "active-gpu-workload"
+      ],
+      "artifacts": [
+        {
+          "id": "windows-quality-updates",
+          "class": "os-quality",
+          "owner": "host-maintenance",
+          "adapter": "windows-update",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "approved-winget-packages",
+          "class": "package-managed-app",
+          "owner": "host-maintenance",
+          "adapter": "winget-allowlist",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure",
+          "constraints": [
+            "exact-package-ids-only",
+            "no-upgrade-all"
+          ]
+        },
+        {
+          "id": "tailscale",
+          "class": "control-channel",
+          "owner": "host-maintenance",
+          "adapter": "control-channel",
+          "apply": "late-in-run",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "openssh",
+          "class": "control-channel",
+          "owner": "host-maintenance",
+          "adapter": "control-channel",
+          "apply": "late-in-run",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "nvidia-driver",
+          "class": "gpu-driver",
+          "owner": "host-maintenance",
+          "adapter": "nvidia-explicit",
+          "apply": "explicit-approval",
+          "rollback": "operator-procedure",
+          "desired": {
+            "channel": null,
+            "version": null
+          }
+        },
+        {
+          "id": "workload-managed",
+          "class": "workload-managed",
+          "owner": "workload-deployment",
+          "adapter": "report-only",
+          "apply": "never",
+          "rollback": "none"
+        }
+      ],
+      "verification": [
+        "tailscale-reachable",
+        "ssh-returns",
+        "nvidia-smi",
+        "gpu-visible",
+        "ollama-http"
+      ]
+    },
+    "nexus": {
+      "platform": "macos",
+      "identity": {
+        "tailscale_hostname": "nexus",
+        "tailscale_self_id_sha256": "620d93ac963113d0d062529bab537e0f7e6c1b2b3d1edaeb10e128ddc0bd7e49"
+      },
+      "allow_wake": false,
+      "allow_reboot": false,
+      "freshness": {
+        "stale_after_hours": 168,
+        "critical_after_hours": 336
+      },
+      "eligibility_gates": [
+        "maintenance-lock",
+        "disk-space",
+        "maintenance-denied-marker",
+        "active-interactive-session"
+      ],
+      "artifacts": [
+        {
+          "id": "homebrew",
+          "class": "package-managed-app",
+          "owner": "host-maintenance",
+          "adapter": "homebrew-user",
+          "execution_context": "leon",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure",
+          "approved_sources": [
+            "homebrew/core",
+            "homebrew/cask"
+          ]
+        },
+        {
+          "id": "macos-updates",
+          "class": "os-quality",
+          "owner": "host-maintenance",
+          "adapter": "softwareupdate",
+          "source": "Apple:softwareupdate",
+          "apply": "plan-only",
+          "rollback": "none"
+        },
+        {
+          "id": "major-macos-upgrade",
+          "class": "manual/unsupported",
+          "owner": "operator",
+          "adapter": "report-only",
+          "apply": "never",
+          "rollback": "none"
+        },
+        {
+          "id": "workload-managed",
+          "class": "workload-managed",
+          "owner": "workload-deployment",
+          "adapter": "report-only",
+          "apply": "never",
+          "rollback": "none"
+        }
+      ],
+      "verification": [
+        "tailscale-reachable",
+        "helix-smb"
+      ]
+    },
+    "core": {
+      "platform": "debian",
+      "allow_wake": null,
+      "allow_reboot": false,
+      "freshness": {
+        "stale_after_hours": 168,
+        "critical_after_hours": 336
+      },
+      "eligibility_gates": [
+        "maintenance-lock",
+        "disk-space",
+        "pending-reboot-conflict",
+        "maintenance-denied-marker"
+      ],
+      "artifacts": [
+        {
+          "id": "debian-security",
+          "class": "os-security",
+          "owner": "unattended-upgrades",
+          "adapter": "audit-existing-authority",
+          "apply": "external-authority",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "debian-nonsecurity",
+          "class": "os-quality",
+          "owner": "host-maintenance",
+          "adapter": "apt",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "tailscale",
+          "class": "control-channel",
+          "owner": "host-maintenance",
+          "adapter": "apt",
+          "apply": "late-in-run",
+          "rollback": "operator-procedure"
+        },
+        {
+          "id": "container-images",
+          "class": "workload-managed",
+          "owner": "homelab-image-update",
+          "adapter": "report-only",
+          "apply": "external-authority",
+          "rollback": "operator-procedure"
+        }
+      ],
+      "verification": [
+        "tailscale-reachable",
+        "docker-health",
+        "hl-status",
+        "homepage-health"
+      ]
+    },
+    "liteflix-server": {
+      "platform": "ubuntu",
+      "allow_wake": null,
+      "allow_reboot": false,
+      "freshness": {
+        "stale_after_hours": 168,
+        "critical_after_hours": 336
+      },
+      "eligibility_gates": [
+        "maintenance-lock",
+        "disk-space",
+        "maintenance-denied-marker"
+      ],
+      "artifacts": [
+        {
+          "id": "dns-resolver",
+          "class": "package-managed-app",
+          "owner": "host-maintenance",
+          "adapter": "dns-resolver",
+          "execution_context": "root",
+          "apply": "approved-plan",
+          "rollback": "operator-procedure",
+          "desired": {
+            "image": null
+          }
+        },
+        {
+          "id": "workload-managed",
+          "class": "workload-managed",
+          "owner": "workload-deployment",
+          "adapter": "report-only",
+          "apply": "never",
+          "rollback": "none"
+        }
+      ],
+      "verification": [
+        "tailscale-reachable",
+        "dns-resolves"
+      ]
+    }
+  }
+}
