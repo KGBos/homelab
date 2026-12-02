@@ -44,10 +44,18 @@ address, not only the LAN. To close it, change the publish in
 redeploy Pi-hole. Otherwise the owner accepts the exposure explicitly here.
 Revisit if Core gains any interface reachable from outside the LAN or tailnet.
 
-There is no Docker-to-host allow because every container that reaches a host
-listener (Uptime Kuma, Homepage, Home Assistant, service-gateway, Homebox
-Companion, UpSnap) uses `network_mode: host`. Moving any container that needs a
-host listener onto a bridge network needs a new `ufw.rules` row.
+There is no Docker-to-host allow. As of 2026-12-01 no known bridge container
+needs a host listener: the containers that reach one (Uptime Kuma, Homepage,
+Home Assistant, service-gateway, Homebox Companion, UpSnap) use
+`network_mode: host`, and no `apps/*/compose.yaml` points a bridge container at
+`host.docker.internal`, `host-gateway` or a Core address. Nothing enforces this
+list. The Beszel hub is on a bridge network; Core's `beszel-agent` dials out to
+it over WebSocket, but the hub's SSH fallback to the agent on `45876/tcp` is now
+dropped. If Core shows as down in Beszel while the agent runs, add
+`172.16.0.0/12 tcp 45876 beszel-hub-to-agent`. Moving any container that needs a
+host listener onto a bridge network needs a new `ufw.rules` row. A missing row
+shows up as `[UFW BLOCK]` kernel log lines with a `SRC=172.x` address
+(`sudo journalctl -k --grep 'UFW BLOCK'`), not as an error in the app.
 
 **Administrative SSH:** Primary SSH arrives over Tailscale. One scoped LAN
 fallback rule (`ssh-lan-fallback`, `22/tcp` from `10.0.0.0/22`, key-only auth)
@@ -65,7 +73,10 @@ Source `100.64.0.0/10` is the Tailscale CGNAT range; `10.0.0.0/22` is the LAN.
 | 22 | tcp | LAN (`10.0.0.0/22`) | `ssh-lan-fallback` | Key-only LAN SSH fallback when Tailscale is down (#753). | Out-of-band IP-KVM makes LAN SSH redundant |
 
 On 2026-12-01 the LiveKit and Dograh rules, the `comfy-proxy-from-docker` rule
-and an unlabeled `172.16.0.0/12` allow-all were removed. The ComfyUI affinity
+and an unlabeled `172.16.0.0/12` allow-all (any port, no repository row) were
+removed. The allow-all is not in the pinned `ufw.rules` below; its live form is
+in `/etc/ufw/user.rules` in Core backups taken before 2026-12-01. Prefer a
+scoped row for the one port a restored app needs over re-adding it. The ComfyUI affinity
 proxy (`comfy_proxy.py`) is not retired; its rule went because its only bridge
 client, 9Router, is paused. Any bridge-network client of that proxy, 9Router
 included, needs the `8188/tcp` row back. LiveKit, Dograh and 9Router are paused

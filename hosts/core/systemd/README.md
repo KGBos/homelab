@@ -388,13 +388,18 @@ The repository does not delete untracked units.
 `statsd.service` is the Linux agent of the Stats macOS menu-bar app
 (`system-stats.com`, developer Serhiy Mytrovtsiy). It publishes Core's CPU,
 memory and disk stats over MQTT/TLS so the Mac's Stats app shows them under
-Remote. Its remote control is disabled. It runs as root with
-`Environment=HOME=/home/leon`, so it reads `/home/leon/.statsd/config.json`
-(`root:root 0600` in a `root:root 0755` directory), outside the backup archive;
-without that line it would look in `/root/.statsd`. Because `/home/leon` is
-owned by `leon`, that account can replace the directory and so control this root
-daemon's config. Moving the config to a root-owned path is a pending live
-change. Keep its binary
+Remote. Its remote control is disabled. It runs as root and reads
+`$HOME/.statsd/config.json`; the unit sets `HOME=/var/lib/statsd` (a root-owned
+`StateDirectory=`), so the config must not live under a user's home. The config
+is outside the backup archive. Before installing this unit over an older one,
+move the config into place:
+
+```bash
+sudo install -d -o root -g root -m 0700 /var/lib/statsd/.statsd
+sudo install -o root -g root -m 0600 <old-config> /var/lib/statsd/.statsd/config.json
+```
+
+Keep its binary
 `root:root 0755`; reinstall it with the operator account and sudo. It is not
 the packaged `gdu` disk-usage tool.
 

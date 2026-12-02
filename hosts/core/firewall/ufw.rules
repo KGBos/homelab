@@ -5,5 +5,5 @@
 10.0.0.0/22         tcp       22           ssh-lan-fallback
 
 # Baseline: deny incoming, allow outgoing, deny routed. No Docker-to-host allow:
-# bridge containers do not reach host listeners. Do not add the former Coolify
-# Docker-to-host SSH exceptions. Administrative SSH is via Tailscale.
+# no known bridge container needs a host listener (see README). Do not add the
+# former Coolify Docker-to-host SSH exceptions. Administrative SSH is via Tailscale.
