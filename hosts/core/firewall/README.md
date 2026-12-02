@@ -28,15 +28,21 @@ still use `svc:home-assistant`. See
 That means every rule below exists for one of only three reasons:
 
 1. A non-HTTP protocol served directly on the Tailscale address (SMB).
-2. LAN DNS for Pi-hole (Decision 0001 exception; Deco DHCP → `<core-lan-ip>:53`).
-   The rule records intent only; see below.
+2. A record of LAN DNS for Pi-hole (Decision 0001 exception; Deco DHCP →
+   `<core-lan-ip>:53`). The rule has no effect on traffic; see below.
 3. A LAN SSH fallback for when `tailscaled` is down.
 
 Docker-published ports (Pi-hole `53`, qBittorrent `6881`) are opened by Docker's
 own chains and do not depend on these rules. `apps/pihole/compose.yaml`
 publishes `53:53` on every interface, so Pi-hole DNS is reachable on all of
 Core's addresses whatever `pihole-lan` says, and deleting that rule changes
-nothing. Narrowing DNS to the LAN means binding the publish to the LAN IP.
+nothing.
+
+**Open exposure (owner decision pending):** Pi-hole answers DNS on every Core
+address, not only the LAN. To close it, change the publish in
+`apps/pihole/compose.yaml` to `<core-lan-ip>:53:53` for tcp and udp and
+redeploy Pi-hole. Otherwise the owner accepts the exposure explicitly here.
+Revisit if Core gains any interface reachable from outside the LAN or tailnet.
 
 There is no Docker-to-host allow because every container that reaches a host
 listener (Uptime Kuma, Homepage, Home Assistant, service-gateway, Homebox
@@ -55,17 +61,19 @@ Source `100.64.0.0/10` is the Tailscale CGNAT range; `10.0.0.0/22` is the LAN.
 | Port / range | Proto | From | Label | Why | Removable when |
 | --- | --- | --- | --- | --- | --- |
 | 445 | tcp | tailnet | `smb-tailnet` | Samba for operator `operator`; shares are listed in [`../samba/README.md`](../samba/README.md). Not a Tailscale Service; direct MagicDNS:445. | Operator SMB into Core is retired |
-| 53 | tcp, udp | LAN | `pihole-lan` | Pi-hole DNS for Deco DHCP (`<core-lan-ip>`). Redundant: Docker publishes 53 on every interface ahead of UFW. Tailnet DNS uses `tailscale0` (accepted before UFW). | Pi-hole LAN DNS is retired |
+| 53 | tcp, udp | LAN | `pihole-lan` | Record of the Pi-hole LAN DNS exception for Deco DHCP (`<core-lan-ip>`). No effect on traffic: Docker's DNAT reaches Pi-hole before UFW, with or without this rule. Tailnet DNS uses `tailscale0` (accepted before UFW). | Pi-hole LAN DNS is retired. Deleting it earlier changes no traffic, only this record. |
 | 22 | tcp | LAN (`10.0.0.0/22`) | `ssh-lan-fallback` | Key-only LAN SSH fallback when Tailscale is down (#753). | Out-of-band IP-KVM makes LAN SSH redundant |
 
-On 2026-12-01 the LiveKit, Dograh and ComfyUI-proxy rules (all for retired
-apps) and an unlabeled `172.16.0.0/12` allow-all were removed. LiveKit, Dograh
-and 9Router are paused with state preserved (`config/retired-apps.txt`), so
-restoring one also means restoring its rules: take them from
+On 2026-12-01 the LiveKit and Dograh rules, the `comfy-proxy-from-docker` rule
+and an unlabeled `172.16.0.0/12` allow-all were removed. The ComfyUI affinity
+proxy (`comfy_proxy.py`) is not retired; its rule went because its only bridge
+client, 9Router, is paused. Any bridge-network client of that proxy, 9Router
+included, needs the `8188/tcp` row back. LiveKit, Dograh and 9Router are paused
+with state preserved (`config/retired-apps.txt`), so restoring one also means
+restoring its rules: take them from
 [`ufw.rules` before removal](https://github.com/KGBos/homelab/blob/70a52bcf6dc9510c62bf36e4864b4e151f65dc01/hosts/core/firewall/ufw.rules)
 and the rationale from the
 [README at that commit](https://github.com/KGBos/homelab/blob/70a52bcf6dc9510c62bf36e4864b4e151f65dc01/hosts/core/firewall/README.md).
-The live files before removal are in `/root/batch-a-20261201/` on Core.
 
 ## Apply and verify
 
