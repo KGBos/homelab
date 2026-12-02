@@ -29,11 +29,19 @@ That means every rule below exists for one of only three reasons:
 
 1. A non-HTTP protocol served directly on the Tailscale address (SMB).
 2. LAN DNS for Pi-hole (Decision 0001 exception; Deco DHCP → `<core-lan-ip>:53`).
+   The rule records intent only; see below.
 3. A LAN SSH fallback for when `tailscaled` is down.
 
 Docker-published ports (Pi-hole `53`, qBittorrent `6881`) are opened by Docker's
-own chains and do not depend on these rules. There is no Docker-to-host allow:
-no bridge container needs a host listener.
+own chains and do not depend on these rules. `apps/pihole/compose.yaml`
+publishes `53:53` on every interface, so Pi-hole DNS is reachable on all of
+Core's addresses whatever `pihole-lan` says, and deleting that rule changes
+nothing. Narrowing DNS to the LAN means binding the publish to the LAN IP.
+
+There is no Docker-to-host allow because every container that reaches a host
+listener (Uptime Kuma, Homepage, Home Assistant, service-gateway, Homebox
+Companion, UpSnap) uses `network_mode: host`. Moving any container that needs a
+host listener onto a bridge network needs a new `ufw.rules` row.
 
 **Administrative SSH:** Primary SSH arrives over Tailscale. One scoped LAN
 fallback rule (`ssh-lan-fallback`, `22/tcp` from `10.0.0.0/22`, key-only auth)
@@ -47,13 +55,17 @@ Source `100.64.0.0/10` is the Tailscale CGNAT range; `10.0.0.0/22` is the LAN.
 | Port / range | Proto | From | Label | Why | Removable when |
 | --- | --- | --- | --- | --- | --- |
 | 445 | tcp | tailnet | `smb-tailnet` | Samba for operator `operator`; shares are listed in [`../samba/README.md`](../samba/README.md). Not a Tailscale Service; direct MagicDNS:445. | Operator SMB into Core is retired |
-| 53 | tcp, udp | LAN | `pihole-lan` | Pi-hole DNS for Deco DHCP (`<core-lan-ip>`). Tailnet DNS uses `tailscale0` (accepted before UFW). | Pi-hole LAN DNS is retired |
+| 53 | tcp, udp | LAN | `pihole-lan` | Pi-hole DNS for Deco DHCP (`<core-lan-ip>`). Redundant: Docker publishes 53 on every interface ahead of UFW. Tailnet DNS uses `tailscale0` (accepted before UFW). | Pi-hole LAN DNS is retired |
 | 22 | tcp | LAN (`10.0.0.0/22`) | `ssh-lan-fallback` | Key-only LAN SSH fallback when Tailscale is down (#753). | Out-of-band IP-KVM makes LAN SSH redundant |
 
 On 2026-12-01 the LiveKit, Dograh and ComfyUI-proxy rules (all for retired
-apps) and an unlabeled `172.16.0.0/12` allow-all were removed. Their earlier
-definitions are in Git history; the live files before removal are in
-`/root/batch-a-20261201/` on Core.
+apps) and an unlabeled `172.16.0.0/12` allow-all were removed. LiveKit, Dograh
+and 9Router are paused with state preserved (`config/retired-apps.txt`), so
+restoring one also means restoring its rules: take them from
+[`ufw.rules` before removal](https://github.com/KGBos/homelab/blob/70a52bcf6dc9510c62bf36e4864b4e151f65dc01/hosts/core/firewall/ufw.rules)
+and the rationale from the
+[README at that commit](https://github.com/KGBos/homelab/blob/70a52bcf6dc9510c62bf36e4864b4e151f65dc01/hosts/core/firewall/README.md).
+The live files before removal are in `/root/batch-a-20261201/` on Core.
 
 ## Apply and verify
 
@@ -65,7 +77,7 @@ To reconcile the live set against this repository, compare the port, protocol,
 and source of every line. Add a rule with an explicit source and comment:
 
 ```bash
-sudo ufw allow proto tcp from 100.64.0.0/10 to any port 445 comment 'smb-tailnet'
+sudo ufw allow proto <tcp|udp> from <source-cidr> to any port <port> comment '<label>'
 ```
 
 Any change here must be recorded in `ufw.rules` and given a row in the table
