@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Core for container restarts and OOM kills every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+Unit=homelab-container-alerts.service
+
+[Install]
+WantedBy=timers.target

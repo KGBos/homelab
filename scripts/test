@@ -24,6 +24,7 @@ SUITES=(
   serve
   new
   container-health
+  container-alerts
   systemd-units
   backup-fail-closed
   backup-restore

@@ -1,0 +1,12 @@
+[Unit]
+Description=Page ntfy when a Core container restarts or a process is killed for memory
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/hosts/core/systemd/homelab-container-alerts
+StateDirectory=homelab-container-alerts
+StateDirectoryMode=0700
+UMask=0077
+Nice=10
