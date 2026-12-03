@@ -140,6 +140,17 @@ class CoreRoleAccessAdapterTest(unittest.TestCase):
             self.assertTrue(ver_data['verified'])
             self.assertEqual(ver_data['status'], 'VERIFIED')
 
+    def test_rejects_symlinked_authorized_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            target_root = base / 'rootfs'
+            ssh_dir = target_root / 'home/steward/.ssh'
+            ssh_dir.mkdir(parents=True)
+            (ssh_dir / 'authorized_keys').symlink_to(base / 'elsewhere')
+            chk = self.run_adapter('check', '--target-root', str(target_root))
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+            self.assertFalse(json.loads(chk.stdout)['authorized_keys']['steward']['compliant'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -188,26 +188,36 @@ def check_state(target_root: Path, declaration: dict[str, list[str]] | None) -> 
     keys_status = {}
     for role in ('steward', 'deployer'):
         home = role_home_path(target_root, role, accounts)
-        auth_file = home / '.ssh/authorized_keys'
+        ssh_dir = home / '.ssh'
+        auth_file = ssh_dir / 'authorized_keys'
+        symlink_bad = ssh_dir.is_symlink() or auth_file.is_symlink()
         existing_lines = (
             [ln for ln in auth_file.read_text(encoding='utf-8').splitlines() if ln.strip()]
-            if auth_file.exists() and auth_file.is_file() and not auth_file.is_symlink()
+            if not symlink_bad and auth_file.exists() and auth_file.is_file()
             else []
         )
         prefix = f'restrict,command="/usr/local/libexec/core-role-ssh {role}" '
         bad_lines = [ln for ln in existing_lines if not ln.startswith(prefix)]
+        owner_ok = True
+        if target_root == Path('/') and role in accounts and not symlink_bad and auth_file.exists() and ssh_dir.exists():
+            owner_ok = (
+                ssh_dir.lstat().st_uid == accounts[role]['uid']
+                and auth_file.lstat().st_uid == accounts[role]['uid']
+            )
         if declaration is not None:
             missing = [ln for ln in declaration[role] if ln not in existing_lines]
             perms_ok = (
-                auth_file.exists()
+                not symlink_bad
+                and auth_file.exists()
                 and stat.S_IMODE(auth_file.lstat().st_mode) == 0o600
-                and stat.S_IMODE((home / '.ssh').lstat().st_mode) == 0o700
+                and stat.S_IMODE(ssh_dir.lstat().st_mode) == 0o700
+                and owner_ok
             )
             ok = (not missing and not bad_lines and perms_ok)
         else:
             missing = []
-            perms_ok = True
-            ok = not bad_lines
+            perms_ok = not symlink_bad and owner_ok
+            ok = (not bad_lines and perms_ok)
         keys_status[role] = {
             'path': str(auth_file),
             'present_count': len(existing_lines),
@@ -385,9 +395,13 @@ def apply_plan(target_root: Path, declaration: dict[str, list[str]] | None,
         for role in ('steward', 'deployer'):
             home = role_home_path(target_root, role, accounts)
             ssh_dir = home / '.ssh'
+            if ssh_dir.is_symlink():
+                raise ValueError(f'refused symlinked .ssh directory for {role}')
             ssh_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
             os.chmod(ssh_dir, 0o700)
             auth_file = ssh_dir / 'authorized_keys'
+            if auth_file.is_symlink():
+                raise ValueError(f'refused symlinked authorized_keys for {role}')
             existing = (
                 [ln for ln in auth_file.read_text(encoding='utf-8').splitlines() if ln.strip()]
                 if auth_file.exists() else []
@@ -397,6 +411,9 @@ def apply_plan(target_root: Path, declaration: dict[str, list[str]] | None,
                 if line not in merged:
                     merged.append(line)
             atomic_write(auth_file, ('\n'.join(merged) + '\n').encode('utf-8'), 0o600)
+            if target_root == Path('/'):
+                os.chown(ssh_dir, accounts[role]['uid'], accounts[role]['gid'])
+                os.chown(auth_file, accounts[role]['uid'], accounts[role]['gid'])
 
     post_check = check_state(target_root, declaration)
     return {
