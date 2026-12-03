@@ -81,10 +81,14 @@ run `apply`. A merge does not authorize deployment or `apply`.
 
 The installer (`scripts/deploy-force`) authenticates staged checkouts and the
 four systemd unit SHA-256 digests against a root-protected release manifest
-before swapping `current` or reloading systemd, rolling back on failure. The
-existing shared `leon` NOPASSWD access remains outside this change, so additive
-roles alone do not enforce isolation until `leon-nopasswd` is removed in a
-separate owner-authorized step.
+before swapping `current` or reloading systemd, rolling back on failure. Both
+`steward-force` and `deploy-force` require `/srv/homelab/host-maintenance`
+(`releases`, `staged`, `current`) and `/etc/homelab/host-maintenance`
+(`steward-pin`, `release-manifest.json`) to be root-owned and non-writable
+(`0755`/`0644`); rollout must establish those prerequisites before enabling
+the wrappers. The existing shared `leon` NOPASSWD access remains outside this
+change, so additive roles alone do not enforce isolation until `leon-nopasswd`
+is removed in a separate owner-authorized step.
 
 Changing this policy changes its revision. Before authorizing a Core run after
 deployment, resolve the policy revision independently from the deployed

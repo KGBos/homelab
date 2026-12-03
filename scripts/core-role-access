@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import difflib
+import grp
 import hashlib
 import json
 import os
@@ -109,6 +110,30 @@ def read_passwd_entries(target_root: Path) -> dict[str, dict]:
     return entries
 
 
+def protected_grant(grant_path: Path, target_root: Path) -> None:
+    info = grant_path.lstat()
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ValueError('grant must be a regular non-symlink file')
+    if stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+        raise ValueError('grant permissions invalid')
+    if target_root == Path('/'):
+        if info.st_uid != 0:
+            raise ValueError('grant must be root-owned')
+        for parent in reversed(grant_path.parents):
+            pinfo = parent.lstat()
+            if pinfo.st_uid != 0 or pinfo.st_mode & 0o022 or stat.S_ISLNK(pinfo.st_mode):
+                raise ValueError('grant parent directory unprotected')
+
+
+def verify_source_tree(target_root: Path) -> None:
+    if target_root != Path('/'):
+        return
+    for path in (ROOT, *(ROOT / src_rel for src_rel, _, _ in MANAGED_FILES)):
+        info = path.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise ValueError(f'unprotected source path: {path}')
+
+
 def role_home_path(target_root: Path, role: str, accounts: dict[str, dict]) -> Path:
     if role in accounts:
         home_rel = accounts[role]['home'].lstrip('/')
@@ -130,10 +155,18 @@ def check_state(target_root: Path, declaration: dict[str, list[str]] | None) -> 
     findings: list[dict] = []
     accounts = read_passwd_entries(target_root)
     account_status = {}
+    privileged_groups = {'sudo', 'docker', 'adm', 'wheel', 'root'}
     for role in ('steward', 'deployer'):
         info = accounts.get(role)
-        ok = bool(info and info['uid'] != 0 and info['shell'] == ROLE_SHELL)
-        account_status[role] = {'present': info is not None, 'compliant': ok, 'info': info}
+        bad_groups: list[str] = []
+        if target_root == Path('/') and info is not None:
+            bad_groups = [
+                g.gr_name for g in grp.getgrall()
+                if g.gr_name in privileged_groups and role in g.gr_mem
+            ]
+        ok = bool(info and info['uid'] != 0 and info['shell'] == ROLE_SHELL and not bad_groups)
+        account_status[role] = {'present': info is not None, 'compliant': ok,
+                                'info': info, 'privileged_groups': bad_groups}
         if not ok:
             findings.append({'component': 'account', 'target': role,
                              'status': 'missing' if info is None else 'drift'})
@@ -206,6 +239,7 @@ def check_state(target_root: Path, declaration: dict[str, list[str]] | None) -> 
             )
         if declaration is not None:
             missing = [ln for ln in declaration[role] if ln not in existing_lines]
+            undeclared = [ln for ln in existing_lines if ln not in declaration[role]]
             perms_ok = (
                 not symlink_bad
                 and auth_file.exists()
@@ -213,21 +247,27 @@ def check_state(target_root: Path, declaration: dict[str, list[str]] | None) -> 
                 and stat.S_IMODE(ssh_dir.lstat().st_mode) == 0o700
                 and owner_ok
             )
-            ok = (not missing and not bad_lines and perms_ok)
+            ok = (not missing and not undeclared and not bad_lines and perms_ok)
+            unverified = False
         else:
             missing = []
+            undeclared = []
             perms_ok = not symlink_bad and owner_ok
-            ok = (not bad_lines and perms_ok)
+            ok = False
+            unverified = True
         keys_status[role] = {
             'path': str(auth_file),
             'present_count': len(existing_lines),
             'missing_count': len(missing),
+            'undeclared_count': len(undeclared),
             'invalid_lines': len(bad_lines),
+            'unverified': unverified,
             'compliant': ok,
         }
         if not ok:
+            status = 'unverified' if unverified else ('drift' if existing_lines else 'missing')
             findings.append({'component': 'authorized_keys', 'target': role,
-                             'status': 'drift' if existing_lines else 'missing'})
+                             'status': status})
 
     return {
         'status': 'HEALTHY' if not findings else 'DRIFT',
@@ -355,7 +395,13 @@ def apply_plan(target_root: Path, declaration: dict[str, list[str]] | None,
                grant_path: Path, dry_run: bool) -> dict:
     if target_root == Path('/') and os.geteuid() != 0 and not dry_run:
         raise PermissionError('live apply requires root privileges')
+    verify_source_tree(target_root)
+    protected_grant(grant_path, target_root)
+    source_bytes = {src_rel: (ROOT / src_rel).read_bytes() for src_rel, _, _ in MANAGED_FILES}
     plan = build_plan(target_root, declaration)
+    for src_rel, dst_rel, _ in MANAGED_FILES:
+        if sha256_bytes(source_bytes[src_rel]) != plan['check']['wrappers'][dst_rel]['expected_sha256']:
+            raise ValueError(f'source file changed during plan: {src_rel}')
     grant_data = json.loads(grant_path.read_text(encoding='utf-8'))
     core_role_grant.validate(grant_data, 'apply-role-access', plan['plan_sha256'],
                              dt.datetime.now(dt.timezone.utc))
@@ -373,7 +419,7 @@ def apply_plan(target_root: Path, declaration: dict[str, list[str]] | None,
 
     for src_rel, dst_rel, mode in MANAGED_FILES:
         dst = target_path(target_root, dst_rel)
-        atomic_write(dst, (ROOT / src_rel).read_bytes(), mode)
+        atomic_write(dst, source_bytes[src_rel], mode)
 
     for role, (rel, expected_text) in SUDOERS_RULES.items():
         dst = target_path(target_root, rel)
@@ -478,7 +524,7 @@ def verify_boundaries(target_root: Path, declaration: dict[str, list[str]] | Non
             and 'NOPASSWD: ALL' not in content
             and visudo_ok
         )
-        checks.append({'role': role, 'command': 'sudo -l', 'expected': 'only-wrapper', 'passed': only_wrapper})
+        checks.append({'role': role, 'command': 'sudoers-dropin', 'expected': 'only-wrapper', 'passed': only_wrapper})
 
     all_passed = state['compliant'] and all(item['passed'] for item in checks)
     return {'status': 'VERIFIED' if all_passed else 'VERIFY_FAILED',
