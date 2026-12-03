@@ -23,7 +23,7 @@ verified: 2026-09-20
 - Machine-learning cache: `/srv/homelab/cache/immich`
 - Secrets: `/srv/homelab/secrets/immich/immich.env`
 - Source version: `3.4.2`
-- Memory limits (`immich-server`, 2026-11-10/11): `mem_limit: 4g`, `mem_reservation: 3g`, `memswap_limit: 4g`. Jack applied these live on Core after the 2026-11-11 memory thrash (Core unreachable ~12:31–12:42 AM PT; load ~388, swap full). They are persisted here so a recreate or auto-deploy cannot drop the cap.
+- Memory limits (`immich-server`, 2026-11-10/11): `mem_limit: 4g`, `mem_reservation: 3g`, `memswap_limit: 4352m`. Jack applied these live on Core after the 2026-11-11 memory thrash (Core unreachable ~12:31–12:42 AM PT; load ~388, swap full). They are persisted here so a recreate or auto-deploy cannot drop the cap. The 256 MiB swap allowance replaces the earlier `memswap_limit: 4g` (equal to `mem_limit`), which is expected not to survive `systemctl daemon-reload`; after a deploy and a daemon-reload the container scope should show `MemorySwapMax=268435456`.
 
 ## Source-of-truth findings
 

@@ -7,7 +7,9 @@ services:
     oom_score_adj: -500
     mem_limit: 4g
     mem_reservation: 3g
-    memswap_limit: 4g
+    # 256m of swap on top of mem_limit. With none (memswap == mem), the limit is
+    # expected not to survive `systemctl daemon-reload` (swap becomes unlimited).
+    memswap_limit: 4352m
     restart: unless-stopped
     env_file:
       - /srv/homelab/secrets/immich/immich.env
