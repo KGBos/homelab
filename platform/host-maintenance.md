@@ -72,11 +72,12 @@ run `apply`. A merge does not authorize deployment or `apply`.
   under `/var/backups/homelab-role-access/`, and applies only declared items
   additively. Never touches `leon-nopasswd`, `root`/`leon` keys, `sshd_config`,
   packages, or reboots.
-- `verify`: validates allowed verbs (`steward`: `check`, `plan <uuid>`,
-  `status`, `latest` as `leon` via `steward-force`; `deployer`: `status`,
-  `install <40-hex sha>`, `enable-audit`, `disable-audit` via `deploy-force`),
-  refusal of `id` and cross-role verbs, and `sudo -l` listing only each role's
-  respective wrapper.
+- `verify`: validates the installed `core-role-ssh` forced-command parser
+  for allowed verbs (`steward`: `check`, `plan <uuid>`, `status`, `latest`;
+  `deployer`: `status`, `install <40-hex sha>`, `enable-audit`,
+  `disable-audit`), refusal of `id` and cross-role verbs, and `visudo -c`
+  validation that each role's sudoers drop-in grants only its respective
+  wrapper. Live SSH and `sudo -l` acceptance are run separately after apply.
 
 The installer (`scripts/deploy-force`) authenticates staged checkouts and the
 four systemd unit SHA-256 digests against a root-protected release manifest
