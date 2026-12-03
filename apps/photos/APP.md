@@ -22,7 +22,7 @@ verified: 2026-11-20
 - Secrets: `/srv/homelab/secrets/photos/photos.env`
 - Source version: `3.1.0`
 - Memory limits (added 2026-11-21 after Core zram thrash #753): `photos-server` (`mem_limit: 3g`, `mem_reservation: 1536m`, `memswap_limit: 3328m`) and `photos-postgres` (`mem_limit: 1536m`, `mem_reservation: 512m`, `memswap_limit: 1792m`). Each gets 256 MiB of swap: with `memswap_limit` equal to `mem_limit`, the zero-swap setting did not survive `systemctl daemon-reload`. Expected after a deploy and a daemon-reload: `MemorySwapMax=268435456` on both container scopes.
-- **Do not run a "Missing" or "All" thumbnail job** until the thumbnail queue has been cleared and the library exclusions are in place (step 2 of the #753 design in `KGBos/homelab-infra`).
+- **Do not resume the paused thumbnail queue, and do not run a "Missing" or "All" thumbnail job,** until the thumbnail queue has been cleared and the library exclusions are in place (step 2 of the #753 design in `KGBos/homelab-infra`).
 
 ## Purpose and Architecture
 
