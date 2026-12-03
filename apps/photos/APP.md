@@ -21,7 +21,8 @@ verified: 2026-11-20
 - Remote Machine Learning: `https://mainframe.tailnet.example:8450` (RTX 2080 Ti on Mainframe, Docker-in-WSL2, Tailscale Serve)
 - Secrets: `/srv/homelab/secrets/photos/photos.env`
 - Source version: `3.1.0`
-- Memory limits (added 2026-11-21 after Core zram thrash #753): `photos-server` (`mem_limit: 3g`, `mem_reservation: 1536m`, `memswap_limit: 3g`) and `photos-postgres` (`mem_limit: 1536m`, `mem_reservation: 512m`, `memswap_limit: 1536m`).
+- Memory limits (added 2026-11-21 after Core zram thrash #753): `photos-server` (`mem_limit: 3g`, `mem_reservation: 1536m`, `memswap_limit: 3328m`) and `photos-postgres` (`mem_limit: 1536m`, `mem_reservation: 512m`, `memswap_limit: 1792m`). Each gets 256 MiB of swap: with `memswap_limit` equal to `mem_limit`, the zero-swap setting did not survive `systemctl daemon-reload`. Expected after a deploy and a daemon-reload: `MemorySwapMax=268435456` on both container scopes.
+- **Do not resume the paused thumbnail queue, and do not run a "Missing" or "All" thumbnail job,** until the thumbnail queue has been cleared and the library exclusions are in place (step 2 of the #753 design in `KGBos/homelab-infra`).
 
 ## Purpose and Architecture
 
@@ -343,8 +344,9 @@ Conservative limits for this archive instance:
   read-only archive libraries that fail every night. Large TIFFs and videos
   pushed `photos-server` past its 3g limit, and it was OOM-killed 4–6 times a
   night from at least 2026-11-25 to 2026-12-01. New uploads still get thumbnails
-  when they are processed; to retry missing ones, run the thumbnail job by hand
-  (Jobs → Generate Thumbnails → Missing) while watching memory.
+  when they are processed. Do not retry missing ones with a "Missing" or "All"
+  thumbnail run yet (see the memory limits note above); after that, run it by
+  hand while watching memory.
 
 The Mainframe ML worker is managed under `workers/mainframe/immich-ml/` via
 `manage-immich-ml.ps1` and Tailscale Serve port 8450. Models are cached in the
