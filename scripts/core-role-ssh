@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+"""Parse a forced SSH command and invoke the role's fixed sudo wrapper.
+
+Install as a root-owned executable; authorized_keys supplies one role argument.
+This file does not install or grant access by itself.
+"""
+import os
+import re
+import sys
+import uuid
+
+WRAPPERS = {"steward": "/usr/local/sbin/steward-force",
+            "deployer": "/usr/local/sbin/deploy-force"}
+
+
+def command(role: str, original: str) -> list[str]:
+    if role not in WRAPPERS or len(original) > 256:
+        raise ValueError("invalid role or command")
+    if role == "steward" and original in {"check", "status", "latest"}:
+        args = [original]
+    elif role == "steward" and original.startswith("plan "):
+        run_id = original[5:]
+        try:
+            if str(uuid.UUID(run_id)) != run_id:
+                raise ValueError
+        except (ValueError, AttributeError):
+            raise ValueError("invalid run ID") from None
+        args = ["plan", run_id]
+    elif role == "deployer" and original in {"status", "enable-audit", "disable-audit"}:
+        args = [original]
+    elif role == "deployer" and re.fullmatch(r"install [0-9a-f]{40}", original):
+        args = original.split(" ")
+    else:
+        raise ValueError("command refused")
+    return ["/usr/bin/sudo", "-n", "--", WRAPPERS[role], *args]
+
+
+def main() -> int:
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError("invalid role")
+        argv = command(sys.argv[1], os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+        os.execv(argv[0], argv)
+    except (ValueError, OSError):
+        print("core-role-ssh: command refused or unavailable", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Tests for scripts/core-role-access check -> plan -> apply -> verify."""
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+ADAPTER = ROOT / 'scripts/core-role-access'
+
+
+def make_ed25519_key(tmpdir: Path, name: str) -> str:
+    key_path = tmpdir / name
+    subprocess.run(['/usr/bin/ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key_path)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    parts = key_path.with_suffix('.pub').read_text(encoding='utf-8').strip().split(' ')
+    return f'{parts[0]} {parts[1]}'
+
+
+class CoreRoleAccessAdapterTest(unittest.TestCase):
+    def run_adapter(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ADAPTER), *args, '--json'],
+                              capture_output=True, text=True, check=False)
+
+    def test_check_plan_apply_verify_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            target_root = base / 'rootfs'
+            target_root.mkdir()
+
+            # Pre-seed an existing sudoers file, leon-nopasswd (must stay untouched),
+            # and an existing steward authorized_keys entry to verify additive merge + backups.
+            sudoers_d = target_root / 'etc/sudoers.d'
+            sudoers_d.mkdir(parents=True)
+            (sudoers_d / 'leon-nopasswd').write_text('leon ALL=(ALL) NOPASSWD: ALL\n')
+            (sudoers_d / 'homelab-steward').write_text('# stale\n')
+            (sudoers_d / 'homelab-steward').chmod(0o440)
+
+            steward_ssh = target_root / 'home/steward/.ssh'
+            steward_ssh.mkdir(parents=True)
+            steward_ssh.chmod(0o700)
+            existing_key = make_ed25519_key(base, 'existing')
+            existing_line = (
+                f'restrict,command="/usr/local/libexec/core-role-ssh steward" '
+                f'{existing_key} steward@existing-seat'
+            )
+            (steward_ssh / 'authorized_keys').write_text(existing_line + '\n')
+            (steward_ssh / 'authorized_keys').chmod(0o600)
+
+            decl_path = base / 'declaration.json'
+            decl_path.write_text(json.dumps({
+                'steward': [{'seat': 'helm', 'public_key': make_ed25519_key(base, 'helm')}],
+                'deployer': [{'seat': 'warden', 'public_key': make_ed25519_key(base, 'warden')}],
+            }))
+
+            # 1. Check reports drift before apply.
+            chk = self.run_adapter('check', '--declaration', str(decl_path),
+                                   '--target-root', str(target_root))
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+            chk_data = json.loads(chk.stdout)
+            self.assertFalse(chk_data['compliant'])
+            self.assertEqual(chk_data['status'], 'DRIFT')
+
+            # 2. Plan produces deterministic plan_sha256.
+            pln = self.run_adapter('plan', '--declaration', str(decl_path),
+                                   '--target-root', str(target_root))
+            self.assertEqual(pln.returncode, 0, pln.stderr)
+            plan_data = json.loads(pln.stdout)
+            self.assertEqual(plan_data['status'], 'PLAN_READY')
+            plan_sha = plan_data['plan_sha256']
+
+            # 3. Apply with wrong grant target fails closed and does not mutate.
+            bad_grant = base / 'bad-grant.json'
+            now = dt.datetime.now(dt.timezone.utc)
+            bad_grant.write_text(json.dumps({
+                'host': 'core',
+                'action': 'apply-role-access',
+                'target': '0' * 64,
+                'not_before': (now - dt.timedelta(minutes=5)).isoformat(),
+                'not_after': (now + dt.timedelta(minutes=5)).isoformat(),
+                'approval_reference': 'issue:1',
+            }))
+            bad_res = self.run_adapter('apply', '--declaration', str(decl_path),
+                                       '--target-root', str(target_root),
+                                       '--grant', str(bad_grant))
+            self.assertNotEqual(bad_res.returncode, 0)
+            self.assertTrue(bad_grant.exists())
+
+            # 4. Dry-run with valid grant succeeds without consuming grant.
+            grant_path = base / 'grant.json'
+            grant_path.write_text(json.dumps({
+                'host': 'core',
+                'action': 'apply-role-access',
+                'target': plan_sha,
+                'not_before': (now - dt.timedelta(minutes=5)).isoformat(),
+                'not_after': (now + dt.timedelta(minutes=5)).isoformat(),
+                'approval_reference': 'leon:core-window-1',
+            }))
+            dry_res = self.run_adapter('apply', '--declaration', str(decl_path),
+                                       '--target-root', str(target_root),
+                                       '--grant', str(grant_path), '--dry-run')
+            self.assertEqual(dry_res.returncode, 0, dry_res.stderr)
+            self.assertFalse(json.loads(dry_res.stdout)['applied'])
+            self.assertTrue(grant_path.exists())
+
+            # 5. Real apply consumes grant, backs up sudoers & authorized_keys, applies additively.
+            app_res = self.run_adapter('apply', '--declaration', str(decl_path),
+                                       '--target-root', str(target_root),
+                                       '--grant', str(grant_path))
+            self.assertEqual(app_res.returncode, 0, app_res.stderr)
+            app_data = json.loads(app_res.stdout)
+            self.assertEqual(app_data['status'], 'APPLIED')
+            self.assertFalse(grant_path.exists())
+
+            backup_dir = Path(app_data['backup_dir'])
+            self.assertTrue((backup_dir / 'sudoers-steward').exists())
+            self.assertTrue((backup_dir / 'authorized_keys-steward').exists())
+
+            # Additive preservation: existing steward key & leon-nopasswd untouched.
+            steward_keys = (steward_ssh / 'authorized_keys').read_text(encoding='utf-8')
+            self.assertIn(existing_line, steward_keys)
+            self.assertIn('steward@helm', steward_keys)
+            self.assertEqual((sudoers_d / 'leon-nopasswd').read_text(),
+                             'leon ALL=(ALL) NOPASSWD: ALL\n')
+
+            # 6. Check after apply is HEALTHY; verify passes all boundary checks.
+            chk2 = self.run_adapter('check', '--declaration', str(decl_path),
+                                    '--target-root', str(target_root))
+            self.assertEqual(chk2.returncode, 0, chk2.stderr)
+            self.assertTrue(json.loads(chk2.stdout)['compliant'])
+
+            ver = self.run_adapter('verify', '--declaration', str(decl_path),
+                                   '--target-root', str(target_root))
+            self.assertEqual(ver.returncode, 0, ver.stderr)
+            ver_data = json.loads(ver.stdout)
+            self.assertTrue(ver_data['verified'])
+            self.assertEqual(ver_data['status'], 'VERIFIED')
+
+
+if __name__ == '__main__':
+    unittest.main()

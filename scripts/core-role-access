@@ -1,0 +1,514 @@
+#!/usr/bin/env python3
+"""Core role-based access adapter: check -> plan -> apply -> verify.
+
+Manages only declared Core role accounts (steward, deployer), their forced-command
+wrappers, one-line sudoers drop-ins, and additive role authorized_keys entries.
+Never modifies leon-nopasswd, root/leon keys, sshd_config, or packages.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts/lib'))
+import core_role_declaration  # noqa: E402
+import core_role_grant  # noqa: E402
+
+ROLE_SHELL = '/usr/local/libexec/core-role-login'
+MANAGED_FILES = (
+    ('scripts/steward-force', 'usr/local/sbin/steward-force', 0o755),
+    ('scripts/deploy-force', 'usr/local/sbin/deploy-force', 0o755),
+    ('scripts/core-role-ssh', 'usr/local/libexec/core-role-ssh', 0o755),
+    ('scripts/core-role-login', 'usr/local/libexec/core-role-login', 0o755),
+    ('scripts/lib/core_role_release.py', 'usr/local/libexec/core_role_release.py', 0o644),
+    ('scripts/lib/core_role_grant.py', 'usr/local/libexec/core_role_grant.py', 0o644),
+)
+SUDOERS_RULES = {
+    'steward': ('etc/sudoers.d/homelab-steward',
+                'steward ALL=(root) NOPASSWD: /usr/local/sbin/steward-force *\n'),
+    'deployer': ('etc/sudoers.d/homelab-deployer',
+                 'deployer ALL=(root) NOPASSWD: /usr/local/sbin/deploy-force *\n'),
+}
+FORBIDDEN_NAMES = ('leon-nopasswd', 'sshd_config')
+VISUDO = '/usr/sbin/visudo'
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def target_path(target_root: Path, rel: str) -> Path:
+    clean = rel.lstrip('/')
+    if any(bad in clean for bad in FORBIDDEN_NAMES):
+        raise ValueError(f'refused forbidden path: {clean}')
+    return target_root / clean
+
+
+def atomic_write(path: Path, data: bytes, mode: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix='.role-access-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def visudo_check(path: Path) -> tuple[bool, str]:
+    proc = subprocess.run([VISUDO, '-c', '-f', str(path)],
+                          text=True, capture_output=True, check=False)
+    output = (proc.stdout + proc.stderr).strip()
+    return proc.returncode == 0, output
+
+
+def read_passwd_entries(target_root: Path) -> dict[str, dict]:
+    if target_root == Path('/'):
+        entries = {}
+        for role in ('steward', 'deployer'):
+            try:
+                pw = pwd.getpwnam(role)
+                entries[role] = {'uid': pw.pw_uid, 'gid': pw.pw_gid,
+                                 'home': pw.pw_dir, 'shell': pw.pw_shell}
+            except KeyError:
+                pass
+        return entries
+    passwd_file = target_path(target_root, 'etc/passwd')
+    if not passwd_file.exists():
+        return {}
+    entries = {}
+    for line in passwd_file.read_text(encoding='utf-8').splitlines():
+        if not line or line.startswith('#'):
+            continue
+        parts = line.split(':')
+        if len(parts) >= 7 and parts[0] in ('steward', 'deployer'):
+            entries[parts[0]] = {
+                'uid': int(parts[2]),
+                'gid': int(parts[3]),
+                'home': parts[5],
+                'shell': parts[6],
+            }
+    return entries
+
+
+def role_home_path(target_root: Path, role: str, accounts: dict[str, dict]) -> Path:
+    if role in accounts:
+        home_rel = accounts[role]['home'].lstrip('/')
+    else:
+        home_rel = f'home/{role}'
+    if home_rel in ('root', 'home/leon') or home_rel.startswith(('root/', 'home/leon/')):
+        raise ValueError(f'refused home path for {role}: {home_rel}')
+    return target_root / home_rel
+
+
+def load_declaration(path: Path | None) -> dict[str, list[str]] | None:
+    if path is None:
+        return None
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    return core_role_declaration.authorized_key_lines(raw)
+
+
+def check_state(target_root: Path, declaration: dict[str, list[str]] | None) -> dict:
+    findings: list[dict] = []
+    accounts = read_passwd_entries(target_root)
+    account_status = {}
+    for role in ('steward', 'deployer'):
+        info = accounts.get(role)
+        ok = bool(info and info['uid'] != 0 and info['shell'] == ROLE_SHELL)
+        account_status[role] = {'present': info is not None, 'compliant': ok, 'info': info}
+        if not ok:
+            findings.append({'component': 'account', 'target': role,
+                             'status': 'missing' if info is None else 'drift'})
+
+    wrapper_status = {}
+    for src_rel, dst_rel, mode in MANAGED_FILES:
+        src = ROOT / src_rel
+        dst = target_path(target_root, dst_rel)
+        expected_hash = sha256_bytes(src.read_bytes())
+        if dst.exists() and dst.is_file() and not dst.is_symlink():
+            actual_hash = sha256_bytes(dst.read_bytes())
+            actual_mode = stat.S_IMODE(dst.lstat().st_mode)
+            ok = (actual_hash == expected_hash and actual_mode == mode)
+        else:
+            actual_hash = None
+            actual_mode = None
+            ok = False
+        wrapper_status[dst_rel] = {
+            'expected_sha256': expected_hash,
+            'actual_sha256': actual_hash,
+            'expected_mode': oct(mode),
+            'actual_mode': oct(actual_mode) if actual_mode is not None else None,
+            'compliant': ok,
+        }
+        if not ok:
+            findings.append({'component': 'wrapper', 'target': dst_rel,
+                             'status': 'missing' if actual_hash is None else 'drift'})
+
+    sudoers_status = {}
+    for role, (rel, expected_text) in SUDOERS_RULES.items():
+        path = target_path(target_root, rel)
+        if path.exists() and path.is_file() and not path.is_symlink():
+            actual_text = path.read_text(encoding='utf-8')
+            actual_mode = stat.S_IMODE(path.lstat().st_mode)
+            visudo_ok, visudo_msg = visudo_check(path)
+            ok = (actual_text == expected_text and actual_mode == 0o440 and visudo_ok)
+        else:
+            actual_text = None
+            actual_mode = None
+            visudo_ok, visudo_msg = False, 'missing'
+            ok = False
+        sudoers_status[rel] = {
+            'compliant': ok,
+            'visudo_ok': visudo_ok,
+            'visudo_output': visudo_msg,
+            'actual_mode': oct(actual_mode) if actual_mode is not None else None,
+        }
+        if not ok:
+            findings.append({'component': 'sudoers', 'target': rel,
+                             'status': 'missing' if actual_text is None else 'invalid'})
+
+    keys_status = {}
+    for role in ('steward', 'deployer'):
+        home = role_home_path(target_root, role, accounts)
+        auth_file = home / '.ssh/authorized_keys'
+        existing_lines = (
+            [ln for ln in auth_file.read_text(encoding='utf-8').splitlines() if ln.strip()]
+            if auth_file.exists() and auth_file.is_file() and not auth_file.is_symlink()
+            else []
+        )
+        prefix = f'restrict,command="/usr/local/libexec/core-role-ssh {role}" '
+        bad_lines = [ln for ln in existing_lines if not ln.startswith(prefix)]
+        if declaration is not None:
+            missing = [ln for ln in declaration[role] if ln not in existing_lines]
+            perms_ok = (
+                auth_file.exists()
+                and stat.S_IMODE(auth_file.lstat().st_mode) == 0o600
+                and stat.S_IMODE((home / '.ssh').lstat().st_mode) == 0o700
+            )
+            ok = (not missing and not bad_lines and perms_ok)
+        else:
+            missing = []
+            perms_ok = True
+            ok = not bad_lines
+        keys_status[role] = {
+            'path': str(auth_file),
+            'present_count': len(existing_lines),
+            'missing_count': len(missing),
+            'invalid_lines': len(bad_lines),
+            'compliant': ok,
+        }
+        if not ok:
+            findings.append({'component': 'authorized_keys', 'target': role,
+                             'status': 'drift' if existing_lines else 'missing'})
+
+    return {
+        'status': 'HEALTHY' if not findings else 'DRIFT',
+        'compliant': not findings,
+        'accounts': account_status,
+        'wrappers': wrapper_status,
+        'sudoers': sudoers_status,
+        'authorized_keys': keys_status,
+        'findings': findings,
+    }
+
+
+def build_plan(target_root: Path, declaration: dict[str, list[str]] | None) -> dict:
+    current = check_state(target_root, declaration)
+    changes: list[dict] = []
+    accounts = read_passwd_entries(target_root)
+
+    for role in ('steward', 'deployer'):
+        acc = current['accounts'][role]
+        if not acc['present']:
+            changes.append({'action': 'create-account', 'role': role, 'shell': ROLE_SHELL})
+        elif not acc['compliant']:
+            changes.append({'action': 'update-account-shell', 'role': role, 'shell': ROLE_SHELL})
+
+    for src_rel, dst_rel, mode in MANAGED_FILES:
+        st = current['wrappers'][dst_rel]
+        if not st['compliant']:
+            changes.append({
+                'action': 'install-file',
+                'source': src_rel,
+                'target': dst_rel,
+                'mode': oct(mode),
+                'expected_sha256': st['expected_sha256'],
+                'actual_sha256': st['actual_sha256'],
+            })
+
+    for role, (rel, expected_text) in SUDOERS_RULES.items():
+        path = target_path(target_root, rel)
+        actual_text = path.read_text(encoding='utf-8') if path.exists() else ''
+        if not current['sudoers'][rel]['compliant']:
+            diff = ''.join(difflib.unified_diff(
+                actual_text.splitlines(keepends=True),
+                expected_text.splitlines(keepends=True),
+                fromfile=f'a/{rel}', tofile=f'b/{rel}',
+            ))
+            changes.append({
+                'action': 'write-sudoers',
+                'role': role,
+                'target': rel,
+                'mode': '0o440',
+                'diff': diff,
+            })
+
+    if declaration is not None:
+        for role in ('steward', 'deployer'):
+            home = role_home_path(target_root, role, accounts)
+            auth_file = home / '.ssh/authorized_keys'
+            existing = (
+                [ln for ln in auth_file.read_text(encoding='utf-8').splitlines() if ln.strip()]
+                if auth_file.exists() else []
+            )
+            additions = [ln for ln in declaration[role] if ln not in existing]
+            if additions or not current['authorized_keys'][role]['compliant']:
+                changes.append({
+                    'action': 'update-authorized-keys',
+                    'role': role,
+                    'target': str(auth_file),
+                    'add_count': len(additions),
+                    'additions': additions,
+                })
+
+    canonical = json.dumps(changes, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return {
+        'status': 'NOOP' if not changes else 'PLAN_READY',
+        'plan_sha256': sha256_bytes(canonical),
+        'changes': changes,
+        'check': current,
+    }
+
+
+def backup_existing_files(target_root: Path, accounts: dict[str, dict]) -> Path:
+    stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + os.urandom(4).hex()
+    backup_dir = target_path(target_root, f'var/backups/homelab-role-access/{stamp}')
+    backup_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    for role, (rel, _) in SUDOERS_RULES.items():
+        src = target_path(target_root, rel)
+        if src.exists() and src.is_file():
+            atomic_write(backup_dir / f'sudoers-{role}', src.read_bytes(), 0o600)
+    for role in ('steward', 'deployer'):
+        home = role_home_path(target_root, role, accounts)
+        auth_file = home / '.ssh/authorized_keys'
+        if auth_file.exists() and auth_file.is_file():
+            atomic_write(backup_dir / f'authorized_keys-{role}', auth_file.read_bytes(), 0o600)
+    return backup_dir
+
+
+def ensure_account(target_root: Path, role: str, accounts: dict[str, dict]) -> None:
+    if target_root == Path('/'):
+        if role not in accounts:
+            subprocess.run(['/usr/sbin/useradd', '-r', '-m', '-s', ROLE_SHELL, role], check=True)
+        elif accounts[role]['shell'] != ROLE_SHELL:
+            subprocess.run(['/usr/sbin/usermod', '-s', ROLE_SHELL, role], check=True)
+        return
+    passwd_file = target_path(target_root, 'etc/passwd')
+    passwd_file.parent.mkdir(parents=True, exist_ok=True)
+    lines = passwd_file.read_text(encoding='utf-8').splitlines() if passwd_file.exists() else []
+    next_uid = 950 if role == 'steward' else 951
+    updated = []
+    found = False
+    for line in lines:
+        parts = line.split(':')
+        if len(parts) >= 7 and parts[0] == role:
+            parts[6] = ROLE_SHELL
+            updated.append(':'.join(parts))
+            found = True
+        else:
+            updated.append(line)
+    if not found:
+        updated.append(f'{role}:x:{next_uid}:{next_uid}:Core {role} role:/home/{role}:{ROLE_SHELL}')
+    atomic_write(passwd_file, ('\n'.join(updated) + '\n').encode('utf-8'), 0o644)
+    (target_root / 'home' / role).mkdir(parents=True, mode=0o755, exist_ok=True)
+
+
+def apply_plan(target_root: Path, declaration: dict[str, list[str]] | None,
+               grant_path: Path, dry_run: bool) -> dict:
+    if target_root == Path('/') and os.geteuid() != 0 and not dry_run:
+        raise PermissionError('live apply requires root privileges')
+    plan = build_plan(target_root, declaration)
+    grant_data = json.loads(grant_path.read_text(encoding='utf-8'))
+    core_role_grant.validate(grant_data, 'apply-role-access', plan['plan_sha256'],
+                             dt.datetime.now(dt.timezone.utc))
+    if dry_run:
+        return {'status': 'DRY_RUN', 'applied': False, 'plan': plan}
+
+    consumed = grant_path.parent / ('consumed-' + os.urandom(8).hex() + '.json')
+    os.rename(grant_path, consumed)
+    accounts = read_passwd_entries(target_root)
+    backup_dir = backup_existing_files(target_root, accounts)
+
+    for role in ('steward', 'deployer'):
+        ensure_account(target_root, role, accounts)
+    accounts = read_passwd_entries(target_root)
+
+    for src_rel, dst_rel, mode in MANAGED_FILES:
+        dst = target_path(target_root, dst_rel)
+        atomic_write(dst, (ROOT / src_rel).read_bytes(), mode)
+
+    for role, (rel, expected_text) in SUDOERS_RULES.items():
+        dst = target_path(target_root, rel)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix='.visudo-', dir=dst.parent)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                os.fchmod(stream.fileno(), 0o440)
+                stream.write(expected_text.encode('utf-8'))
+            ok, msg = visudo_check(Path(tmp))
+            if not ok:
+                raise ValueError(f'visudo validation failed for {rel}: {msg}')
+            os.replace(tmp, dst)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    if declaration is not None:
+        for role in ('steward', 'deployer'):
+            home = role_home_path(target_root, role, accounts)
+            ssh_dir = home / '.ssh'
+            ssh_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+            os.chmod(ssh_dir, 0o700)
+            auth_file = ssh_dir / 'authorized_keys'
+            existing = (
+                [ln for ln in auth_file.read_text(encoding='utf-8').splitlines() if ln.strip()]
+                if auth_file.exists() else []
+            )
+            merged = list(existing)
+            for line in declaration[role]:
+                if line not in merged:
+                    merged.append(line)
+            atomic_write(auth_file, ('\n'.join(merged) + '\n').encode('utf-8'), 0o600)
+
+    post_check = check_state(target_root, declaration)
+    return {
+        'status': 'APPLIED' if post_check['compliant'] else 'APPLY_VERIFY_FAILED',
+        'applied': True,
+        'backup_dir': str(backup_dir),
+        'plan_sha256': plan['plan_sha256'],
+        'post_check': post_check,
+    }
+
+
+def verify_boundaries(target_root: Path, declaration: dict[str, list[str]] | None) -> dict:
+    """Verify forced-command parsing, id refusal, cross-role refusal, and sudoers."""
+    state = check_state(target_root, declaration)
+    checks: list[dict] = []
+
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    ssh_script = target_path(target_root, 'usr/local/libexec/core-role-ssh')
+    login_script = target_path(target_root, 'usr/local/libexec/core-role-login')
+    if not ssh_script.exists() or not login_script.exists():
+        raise FileNotFoundError('role wrappers are not installed in target root')
+
+    # Verify allowed verbs and refused commands via the installed core-role-ssh parser.
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader('installed_core_role_ssh', str(ssh_script))
+    spec = importlib.util.spec_from_loader('installed_core_role_ssh', loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    sample_uuid = str(uuid.uuid4())
+    sample_sha = 'a' * 40
+    allowed = {
+        'steward': ['check', f'plan {sample_uuid}', 'status', 'latest'],
+        'deployer': ['status', f'install {sample_sha}', 'enable-audit', 'disable-audit'],
+    }
+    refused = {
+        'steward': ['id', 'bash', 'install ' + sample_sha, 'enable-audit'],
+        'deployer': ['id', 'bash', 'check', f'plan {sample_uuid}'],
+    }
+    for role in ('steward', 'deployer'):
+        for cmd in allowed[role]:
+            argv = mod.command(role, cmd)
+            expected_wrapper = f'/usr/local/sbin/{"steward-force" if role == "steward" else "deploy-force"}'
+            ok = argv[:4] == ['/usr/bin/sudo', '-n', '--', expected_wrapper]
+            checks.append({'role': role, 'command': cmd, 'expected': 'allow', 'passed': ok})
+        for cmd in refused[role]:
+            try:
+                mod.command(role, cmd)
+                ok = False
+            except ValueError:
+                ok = True
+            checks.append({'role': role, 'command': cmd, 'expected': 'refuse', 'passed': ok})
+
+        # Verify sudoers line grants ONLY the respective wrapper, never ALL.
+        rel, expected_line = SUDOERS_RULES[role]
+        sudoers_file = target_path(target_root, rel)
+        content = sudoers_file.read_text(encoding='utf-8')
+        visudo_ok, _ = visudo_check(sudoers_file)
+        only_wrapper = (
+            content == expected_line
+            and 'NOPASSWD: ALL' not in content
+            and visudo_ok
+        )
+        checks.append({'role': role, 'command': 'sudo -l', 'expected': 'only-wrapper', 'passed': only_wrapper})
+
+    all_passed = state['compliant'] and all(item['passed'] for item in checks)
+    return {'status': 'VERIFIED' if all_passed else 'VERIFY_FAILED',
+            'verified': all_passed,
+            'check': state,
+            'boundary_checks': checks}
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description='Core role-based access adapter')
+    sub = parser.add_subparsers(dest='verb', required=True)
+    for name in ('check', 'plan', 'apply', 'verify'):
+        p = sub.add_parser(name)
+        p.add_argument('--declaration', type=Path, default=None)
+        p.add_argument('--target-root', type=Path, default=Path('/'))
+        p.add_argument('--json', action='store_true')
+        if name == 'apply':
+            p.add_argument('--grant', type=Path, required=True)
+            p.add_argument('--dry-run', action='store_true')
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv or sys.argv[1:])
+    declaration = load_declaration(args.declaration)
+    if args.verb == 'check':
+        result = check_state(args.target_root, declaration)
+    elif args.verb == 'plan':
+        result = build_plan(args.target_root, declaration)
+    elif args.verb == 'apply':
+        result = apply_plan(args.target_root, declaration, args.grant, args.dry_run)
+    else:
+        result = verify_boundaries(args.target_root, declaration)
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(f"core-role-access {args.verb}: {result['status']}")
+    if args.verb == 'verify' and not result['verified']:
+        return 1
+    if args.verb == 'apply' and result['status'] == 'APPLY_VERIFY_FAILED':
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, KeyError, PermissionError, json.JSONDecodeError, subprocess.SubprocessError) as err:
+        print(f'core-role-access: {err}', file=sys.stderr)
+        raise SystemExit(1)

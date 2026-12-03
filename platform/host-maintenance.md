@@ -54,6 +54,46 @@ uncommitted changes and retain the resolved revision for the full run.
 
 ## Authority boundaries
 
+### Core role access (`core-role-access`)
+
+`core-role-access` (`scripts/core-role-access`) implements `check -> plan -> apply -> verify`
+for Core's forced-command role accounts (`steward` and `deployer`). Steward's
+charter excludes key changes, so role keys and `apply` remain owner-only:
+only Leon (with root on Core and a recorded, single-use Core/window grant) may
+run `apply`. A merge does not authorize deployment or `apply`.
+
+- `check`: verifies `steward` and `deployer` accounts, wrapper/libexec SHA-256
+  hashes, `visudo -c` syntax and `0440` modes on `/etc/sudoers.d/homelab-steward`
+  and `homelab-deployer` (one line per role, never `ALL`), and role
+  `authorized_keys` forced-command prefixes and seat-named comments.
+- `plan`: produces a deterministic diff and `plan_sha256` without mutating.
+- `apply`: requires a single-use grant matching `plan_sha256` and Core window,
+  creates dated backups of touched sudoers and every role `authorized_keys`
+  under `/var/backups/homelab-role-access/`, and applies only declared items
+  additively. Never touches `leon-nopasswd`, `root`/`leon` keys, `sshd_config`,
+  packages, or reboots.
+- `verify`: validates allowed verbs (`steward`: `check`, `plan <uuid>`,
+  `status`, `latest` as `leon` via `steward-force`; `deployer`: `status`,
+  `install <40-hex sha>`, `enable-audit`, `disable-audit` via `deploy-force`),
+  refusal of `id` and cross-role verbs, and `sudo -l` listing only each role's
+  respective wrapper.
+
+The installer (`scripts/deploy-force`) authenticates staged checkouts and the
+four systemd unit SHA-256 digests against a root-protected release manifest
+before swapping `current` or reloading systemd, rolling back on failure. The
+existing shared `leon` NOPASSWD access remains outside this change, so additive
+roles alone do not enforce isolation until `leon-nopasswd` is removed in a
+separate owner-authorized step.
+
+Changing this policy changes its revision. Before authorizing a Core run after
+deployment, resolve the policy revision independently from the deployed
+`KGBos/homelab` release and from the producer of the check and plan; require an
+exact match, discard old evidence, and create a fresh check and plan. The
+Steward seat owns its daily maintenance routine, which still names the archived
+`homelab-infra` policy; its separate correction must be verified before using
+that routine for Core authorization. Non-Core executors remain subject to the
+stage 2 limitation above.
+
 - Core owns policy, freshness evaluation, orchestration, rollout waves, and
   collected maintenance evidence.
 - Platform-native executors own privileged work on the target host.

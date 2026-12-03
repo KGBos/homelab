@@ -361,6 +361,20 @@
       ],
       "artifacts": [
         {
+          "id": "core-role-access",
+          "class": "control-channel",
+          "owner": "operator",
+          "adapter": "core-role-access",
+          "apply": "explicit-approval",
+          "rollback": "operator-procedure",
+          "constraints": [
+            "owner-only-keys",
+            "owner-only-apply",
+            "additive-only",
+            "requires-core-window-grant"
+          ]
+        },
+        {
           "id": "debian-security",
           "class": "os-security",
           "owner": "unattended-upgrades",
