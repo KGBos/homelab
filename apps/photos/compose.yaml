@@ -6,7 +6,9 @@ services:
     container_name: photos-server
     mem_limit: 3g
     mem_reservation: 1536m
-    memswap_limit: 3g
+    # 256m of swap on top of mem_limit. With none (memswap == mem), the limit did
+    # not survive `systemctl daemon-reload`: the scope's swap became unlimited.
+    memswap_limit: 3328m
     restart: unless-stopped
     env_file:
       - /srv/homelab/secrets/photos/photos.env
@@ -134,7 +136,7 @@ services:
     container_name: photos-postgres
     mem_limit: 1536m
     mem_reservation: 512m
-    memswap_limit: 1536m
+    memswap_limit: 1792m # 256m swap; see server
     restart: unless-stopped
     env_file:
       - /srv/homelab/secrets/photos/photos.env
