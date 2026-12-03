@@ -1,0 +1,31 @@
+#!/usr/bin/python3 -I
+"""Non-interactive SSH login executable for Core role accounts."""
+import os
+import pwd
+import sys
+
+EXECUTABLE = '/usr/local/libexec/core-role-ssh'
+
+
+def arguments(account, arguments):
+    if account not in {'steward', 'deployer'}:
+        raise ValueError('unsupported account')
+    if arguments != ['-c', f'{EXECUTABLE} {account}']:
+        raise ValueError('only the forced command is permitted')
+    return [EXECUTABLE, account]
+
+
+def main():
+    account = pwd.getpwuid(os.getuid()).pw_name
+    argv = arguments(account, sys.argv[1:])
+    environment = {'SSH_ORIGINAL_COMMAND': os.environ.get('SSH_ORIGINAL_COMMAND', ''),
+                   'PATH': '/usr/bin:/bin'}
+    os.execve(EXECUTABLE, argv, environment)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (KeyError, ValueError, OSError):
+        print('core-role-login: command refused or unavailable', file=sys.stderr)
+        sys.exit(1)
