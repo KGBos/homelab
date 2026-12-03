@@ -90,7 +90,7 @@ class CoreRoleAccessAdapterTest(unittest.TestCase):
             self.assertNotEqual(bad_res.returncode, 0)
             self.assertTrue(bad_grant.exists())
 
-            # 4. Dry-run with valid grant succeeds without consuming grant.
+            # 4. Unprotected grant (0666) is rejected before consuming or mutating.
             grant_path = base / 'grant.json'
             grant_path.write_text(json.dumps({
                 'host': 'core',
@@ -100,6 +100,15 @@ class CoreRoleAccessAdapterTest(unittest.TestCase):
                 'not_after': (now + dt.timedelta(minutes=5)).isoformat(),
                 'approval_reference': 'leon:core-window-1',
             }))
+            grant_path.chmod(0o666)
+            unprot_res = self.run_adapter('apply', '--declaration', str(decl_path),
+                                          '--target-root', str(target_root),
+                                          '--grant', str(grant_path))
+            self.assertNotEqual(unprot_res.returncode, 0)
+            self.assertTrue(grant_path.exists())
+
+            # 5. Dry-run with 0600 valid grant succeeds without consuming grant.
+            grant_path.chmod(0o600)
             dry_res = self.run_adapter('apply', '--declaration', str(decl_path),
                                        '--target-root', str(target_root),
                                        '--grant', str(grant_path), '--dry-run')
@@ -107,13 +116,16 @@ class CoreRoleAccessAdapterTest(unittest.TestCase):
             self.assertFalse(json.loads(dry_res.stdout)['applied'])
             self.assertTrue(grant_path.exists())
 
-            # 5. Real apply consumes grant, backs up sudoers & authorized_keys, applies additively.
+            # 6. Real apply consumes grant, backs up sudoers & authorized_keys, applies additively.
+            # Because existing_line is not in decl_path, additive apply preserves it and
+            # post_check flags it as undeclared drift until reconciled.
             app_res = self.run_adapter('apply', '--declaration', str(decl_path),
                                        '--target-root', str(target_root),
                                        '--grant', str(grant_path))
-            self.assertEqual(app_res.returncode, 0, app_res.stderr)
+            self.assertNotEqual(app_res.returncode, 0)
             app_data = json.loads(app_res.stdout)
-            self.assertEqual(app_data['status'], 'APPLIED')
+            self.assertEqual(app_data['status'], 'APPLY_VERIFY_FAILED')
+            self.assertEqual(app_data['post_check']['authorized_keys']['steward']['undeclared_count'], 1)
             self.assertFalse(grant_path.exists())
 
             backup_dir = Path(app_data['backup_dir'])
@@ -127,18 +139,34 @@ class CoreRoleAccessAdapterTest(unittest.TestCase):
             self.assertEqual((sudoers_d / 'leon-nopasswd').read_text(),
                              'leon ALL=(ALL) NOPASSWD: ALL\n')
 
-            # 6. Check after apply is HEALTHY; verify passes all boundary checks.
-            chk2 = self.run_adapter('check', '--declaration', str(decl_path),
+            # 7. Check without declaration reports unverified, not HEALTHY.
+            unchk = self.run_adapter('check', '--target-root', str(target_root))
+            self.assertEqual(unchk.returncode, 0, unchk.stderr)
+            unchk_data = json.loads(unchk.stdout)
+            self.assertFalse(unchk_data['compliant'])
+            self.assertTrue(unchk_data['authorized_keys']['steward']['unverified'])
+
+            # 8. With full declaration matching all present keys, check is HEALTHY and verify passes.
+            full_decl = base / 'full-declaration.json'
+            full_decl.write_text(json.dumps({
+                'steward': [
+                    {'seat': 'existing-seat', 'public_key': existing_key},
+                    {'seat': 'helm', 'public_key': json.loads(decl_path.read_text())['steward'][0]['public_key']},
+                ],
+                'deployer': json.loads(decl_path.read_text())['deployer'],
+            }))
+            chk2 = self.run_adapter('check', '--declaration', str(full_decl),
                                     '--target-root', str(target_root))
             self.assertEqual(chk2.returncode, 0, chk2.stderr)
             self.assertTrue(json.loads(chk2.stdout)['compliant'])
 
-            ver = self.run_adapter('verify', '--declaration', str(decl_path),
+            ver = self.run_adapter('verify', '--declaration', str(full_decl),
                                    '--target-root', str(target_root))
             self.assertEqual(ver.returncode, 0, ver.stderr)
             ver_data = json.loads(ver.stdout)
             self.assertTrue(ver_data['verified'])
             self.assertEqual(ver_data['status'], 'VERIFIED')
+            self.assertTrue(any(c['command'] == 'sudoers-dropin' for c in ver_data['boundary_checks']))
 
     def test_rejects_symlinked_authorized_keys(self):
         with tempfile.TemporaryDirectory() as tmp:

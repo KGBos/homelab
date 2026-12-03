@@ -130,6 +130,57 @@ class DeployForceTest(unittest.TestCase):
         self.assertIn(['/usr/bin/systemctl', 'disable', 'host-maintenance-audit.timer'], calls)
         self.assertIn(['/usr/bin/systemctl', 'stop', 'host-maintenance-audit.timer'], calls)
 
+    def test_status_accepts_inactive_timer_exit_3(self):
+        mod = load_deploy_force()
+        with mock.patch.object(mod.os, 'geteuid', return_value=0), \
+             mock.patch.object(mod.sys, 'argv', ['deploy-force', 'status']), \
+             mock.patch.object(mod.subprocess, 'run',
+                               return_value=subprocess.CompletedProcess(['systemctl'], 3)):
+            mod.main()
+
+        with mock.patch.object(mod.os, 'geteuid', return_value=0), \
+             mock.patch.object(mod.sys, 'argv', ['deploy-force', 'status']), \
+             mock.patch.object(mod.subprocess, 'run',
+                               return_value=subprocess.CompletedProcess(['systemctl'], 1)):
+            with self.assertRaises(subprocess.CalledProcessError):
+                mod.main()
+
+    def test_install_cleans_up_temp_release_on_copy_failure(self):
+        mod = load_deploy_force()
+        rev = 'c' * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / 'srv'
+            config = root / 'etc'
+            units = root / 'units'
+            backups = root / 'backups'
+            staged = base / 'staged' / rev
+            (staged / 'hosts/core/systemd').mkdir(parents=True)
+            (base / 'releases').mkdir(parents=True)
+            config.mkdir(parents=True)
+            units.mkdir(parents=True)
+            backups.mkdir(parents=True)
+            (config / 'release-manifest.json').write_text(json.dumps({'revision': rev, 'units': {}}))
+
+            def fail_temp_verify(path, revision):
+                if '.tmp-' in path.name:
+                    raise ValueError('interrupted copy')
+
+            release_mod = importlib.util.spec_from_file_location(
+                'core_role_release', str(ROOT / 'scripts/lib/core_role_release.py'))
+            rm = importlib.util.module_from_spec(release_mod)
+            release_mod.loader.exec_module(rm)
+
+            with mock.patch.multiple(mod, BASE=base, CONFIG=config, UNITS_DIR=units, BACKUPS=backups), \
+                 mock.patch.object(mod, 'protected', return_value=mock.Mock(st_uid=0, st_mode=stat.S_IFREG | 0o644)), \
+                 mock.patch.object(mod, 'protected_parents'), \
+                 mock.patch.object(mod, 'verify_checkout', side_effect=fail_temp_verify), \
+                 mock.patch.object(mod, 'module', return_value=rm):
+                with self.assertRaises(ValueError):
+                    mod.install(rev)
+            self.assertFalse((base / 'releases' / rev).exists())
+            self.assertEqual(list((base / 'releases').iterdir()), [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -155,8 +155,14 @@ def install(revision):
     if release.exists():
         verify_checkout(release, revision)
     else:
-        shutil.copytree(staged, release, symlinks=True)
-        verify_checkout(release, revision)
+        tmp_release = release.parent / ('.tmp-' + revision + '-' + os.urandom(6).hex())
+        try:
+            shutil.copytree(staged, tmp_release, symlinks=True)
+            verify_checkout(tmp_release, revision)
+            os.replace(tmp_release, release)
+        finally:
+            if tmp_release.exists():
+                shutil.rmtree(tmp_release, ignore_errors=True)
     module('core_role_release').verify_release(manifest, revision, release)
     source = release / 'hosts/core/systemd'
     command(['/usr/bin/systemd-analyze', 'verify', *[str(source / n) for n in UNIT_NAMES]],
@@ -227,8 +233,14 @@ def main():
         raise ValueError('command refused')
     args = sys.argv[1:]
     if args == ['status']:
-        command(['/usr/bin/systemctl', '--no-pager', 'status', 'host-maintenance-audit.timer',
-                 'host-maintenance-notify.timer'])
+        proc = subprocess.run(
+            ['/usr/bin/systemctl', '--no-pager', 'status', 'host-maintenance-audit.timer',
+             'host-maintenance-notify.timer'],
+            env=ENV,
+            check=False,
+        )
+        if proc.returncode not in (0, 3):
+            raise subprocess.CalledProcessError(proc.returncode, proc.args)
         return
     if len(args) == 2 and args[0] == 'install' and re.fullmatch(r'[0-9a-f]{40}', args[1]):
         action, target = args
