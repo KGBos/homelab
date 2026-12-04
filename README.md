@@ -24,8 +24,9 @@ To pause deploys during risky host work, run
 `sudo systemctl stop homelab-git-pull.timer` and start it again afterwards.
 
 Host updates are moving to Ansible
-([#59](https://github.com/KGBos/homelab/issues/59)); Core keeps Debian's
-`unattended-upgrades`. The earlier custom host-maintenance code was removed
+([#59](https://github.com/KGBos/homelab/issues/59), a Nexus trial so far); Core
+keeps Debian's `unattended-upgrades` for security updates. Its other updates are
+manual for now (see [`hosts/core/README.md`](hosts/core/README.md)). The earlier custom host-maintenance code was removed
 ([#61](https://github.com/KGBos/homelab/issues/61)) and remains in Git history.
 
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
