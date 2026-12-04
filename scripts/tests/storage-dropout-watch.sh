@@ -462,6 +462,7 @@ with tempfile.TemporaryDirectory() as tmp:
             mod.append_jsonl(log, event(n), cap)
     assert "log rotation failed" in err.getvalue()
     assert len(list((state / "archive").glob("*.jsonl"))) == 1
+    assert not list((state / "archive").glob("*.tmp"))
     for n in range(22, 26):
         mod.append_jsonl(log, event(n), cap)
     assert not list((state / "archive").glob("*.jsonl"))
