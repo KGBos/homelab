@@ -15,6 +15,12 @@ if ! command -v ansible-playbook >/dev/null; then
   playbook=0
 fi
 
+# Where there is a real apt (CI), its output must parse. Read-only.
+if command -v apt-mark >/dev/null; then
+  found="$(python3 "$ROOT/hosts/core/systemd/homelab-update-check" plan)"
+  echo "real apt parsed: $found" | cut -c1-300
+fi
+
 python3 - "$ROOT" "$TMP" "$playbook" <<'PY'
 import json, os, pathlib, subprocess, sys, time
 
