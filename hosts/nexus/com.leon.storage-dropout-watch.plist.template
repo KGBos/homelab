@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.leon.storage-dropout-watch</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__HOME__/.local/share/uv/tools/storage-dropout-watch/bin/python</string>
+		<string>-I</string>
+		<string>-m</string>
+		<string>storage_dropout_watch</string>
+		<string>--volumes</string>
+		<string>EVO,Nebula,Archive,Reserve</string>
+		<string>--all-external</string>
+		<string>--poll-interval</string>
+		<string>2</string>
+		<string>--log-scan-interval</string>
+		<string>10</string>
+		<string>--activity-scan-interval</string>
+		<string>15</string>
+		<string>--state-dir</string>
+		<string>__HOME__/.state/storage-dropout-watch</string>
+		<string>--webhook-url</string>
+		<string>__OPENBOT_WEBHOOK_URL__</string>
+		<string>--webhook-secret-file</string>
+		<string>__HOME__/.state/storage-dropout-watch/webhook.secret</string>
+		<string>--webhook-auth-mode</string>
+		<string>openbot</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/storage-dropout-watch/launchd.err.log</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/storage-dropout-watch/launchd.out.log</string>
+	<key>WorkingDirectory</key>
+	<string>__HOME__</string>
+</dict>
+</plist>
