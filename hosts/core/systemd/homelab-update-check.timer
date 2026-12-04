@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Core for overdue apt updates once a day
+
+[Timer]
+OnCalendar=*-*-* 12:00
+RandomizedDelaySec=30min
+Persistent=true
+Unit=homelab-update-check.service
+
+[Install]
+WantedBy=timers.target

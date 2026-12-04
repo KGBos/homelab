@@ -54,6 +54,10 @@ case "$unit_name" in
     title="homelab-container-alerts failed"
     body="Core container restart/OOM pager failed; restarts and OOM kills may be unpaged. journalctl -u homelab-container-alerts.service -n 50"
     ;;
+  homelab-update-check)
+    title="homelab-update-check failed"
+    body="Core update check failed; overdue updates may be unpaged. journalctl -u homelab-update-check.service -n 50"
+    ;;
   homelab-git-pull)
     title="homelab-git-pull failed"
     body="Core git pull/deployment frozen or failed. journalctl -u homelab-git-pull.service -n 50"

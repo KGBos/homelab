@@ -1,0 +1,47 @@
+# apt runs in its own unit on Core, so losing the SSH session (a Tailscale,
+# SSH or network restart) cannot interrupt dpkg.
+- name: Upgrade in a separate unit and wait for it
+  block:
+    - name: Start apt
+      ansible.builtin.command: >-
+        systemd-run --unit={{ apt_unit }} --no-block --service-type=oneshot --remain-after-exit
+        --setenv=DEBIAN_FRONTEND=noninteractive --setenv=NEEDRESTART_MODE=l
+        apt-get install -y --only-upgrade --no-remove -o Dpkg::Options::=--force-confold
+        -o DPkg::Lock::Timeout=600 {{ packages | join(' ') }}
+    - name: Drop the connection
+      ansible.builtin.meta: reset_connection
+    - name: Reconnect
+      ansible.builtin.wait_for_connection:
+        delay: "{{ reconnect_delay }}"
+        timeout: 900
+    - name: Wait for apt to finish
+      ansible.builtin.command: systemctl show -p ActiveState --value {{ apt_unit }}.service
+      register: apt_state
+      until: apt_state.stdout in ['active', 'failed']
+      retries: "{{ apt_retries }}"
+      delay: "{{ apt_delay }}"
+      changed_when: false
+    - name: Read apt's log
+      ansible.builtin.command: journalctl -u {{ apt_unit }}.service -n 60 --no-pager
+      register: apt_log
+      changed_when: false
+    - name: Show it
+      ansible.builtin.debug:
+        var: apt_log.stdout_lines
+    - name: Check that apt succeeded
+      ansible.builtin.assert:
+        that: apt_state.stdout == 'active'
+        fail_msg: apt failed; see the log above
+    - name: Clear the finished unit
+      ansible.builtin.command: systemctl stop {{ apt_unit }}.service
+  rescue:
+    # A unit still running is left alone: stopping it would kill dpkg.
+    - name: Clear a failed unit
+      ansible.builtin.command: systemctl reset-failed {{ apt_unit }}.service
+      failed_when: false
+      when: apt_state.stdout | default('') == 'failed'
+    - name: Report the failed upgrade
+      ansible.builtin.fail:
+        msg: >-
+          the upgrade did not finish cleanly; check `systemctl status {{ apt_unit }}`
+          and `dpkg --audit` on Core

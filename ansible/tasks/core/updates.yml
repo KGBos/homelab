@@ -1,0 +1,102 @@
+# Check mode does not run `apt-get update`, so its list reflects metadata on disk.
+- name: Refresh apt metadata
+  ansible.builtin.command: apt-get update -o APT::Update::Error-Mode=any
+- name: Read pending updates
+  ansible.builtin.include_tasks: plan.yml
+- name: Choose what this run upgrades
+  ansible.builtin.set_fact:
+    upgrade: >-
+      {{ (pending.ordinary + (pending.docker if core_include_docker | bool else []))
+      | map(attribute='name') | list }}
+    upgrade_tailscale: "{{ pending.tailscale | map(attribute='name') | list }}"
+- name: Simulate the upgrade
+  ansible.builtin.command: >-
+    apt-get -s install --only-upgrade --no-remove {{ (upgrade + upgrade_tailscale) | join(' ') }}
+  register: simulation
+  changed_when: false
+  check_mode: false
+  when: (upgrade + upgrade_tailscale) | length > 0
+- name: Refuse an upgrade that would pull in a package this run must leave alone
+  ansible.builtin.assert:
+    that: dragged | length == 0
+    fail_msg: "would also change: {{ dragged | join(' ') }}"
+  vars:
+    left: >-
+      {{ (pending.held + pending.reboot + ([] if core_include_docker | bool else pending.docker))
+      | map(attribute='name') | list }}
+    touched: >-
+      {{ simulation.stdout | default('') | regex_findall('(?m)^(?:Inst|Remv) ([^ :]+)') }}
+    dragged: "{{ touched | intersect(left) }}"
+- name: Show the plan
+  ansible.builtin.debug:
+    msg:
+      upgrade: "{{ upgrade }}"
+      tailscale_last: "{{ upgrade_tailscale }}"
+      left_to_unattended_upgrades: "{{ pending.security | map(attribute='name') | list }}"
+      held_by_apt_mark: "{{ pending.held | map(attribute='name') | list }}"
+      needs_owner_and_reboot: "{{ pending.reboot | map(attribute='name') | list }}"
+      docker_not_included: >-
+        {{ [] if core_include_docker | bool else pending.docker | map(attribute='name') | list }}
+      apt_changes: "{{ simulation.stdout_lines | default([]) | select('match', 'Inst |Remv ') | list }}"
+  changed_when: (upgrade + upgrade_tailscale) | length > 0
+
+- name: Upgrade, then check Core again even if the upgrade failed
+  when: (upgrade + upgrade_tailscale) | length > 0 and not ansible_check_mode
+  block:
+    - name: See whether deploys are on
+      ansible.builtin.command: systemctl is-active homelab-git-pull.timer
+      register: deploys
+      changed_when: false
+      failed_when: false
+    - name: Pause deploys
+      ansible.builtin.command: systemctl stop homelab-git-pull.timer
+      when: deploys.stdout == 'active'
+    - name: Remember which packages apt installed as dependencies
+      ansible.builtin.command: apt-mark showauto
+      register: auto
+      changed_when: false
+    - name: Upgrade
+      block:
+        - name: Upgrade packages
+          ansible.builtin.include_tasks: apt.yml
+          vars:
+            packages: "{{ upgrade }}"
+          when: upgrade | length > 0
+        # Last: it restarts tailscaled, which may carry this SSH session.
+        - name: Upgrade Tailscale
+          ansible.builtin.include_tasks: apt.yml
+          vars:
+            packages: "{{ upgrade_tailscale }}"
+          when: upgrade_tailscale | length > 0
+      always:
+        # Naming a package to apt marks it as asked for; put the marks back.
+        - name: Restore dependency marks
+          ansible.builtin.command: apt-mark auto {{ marks | join(' ') }}
+          vars:
+            marks: "{{ (upgrade + upgrade_tailscale) | intersect(auto.stdout_lines) }}"
+          when: marks | length > 0
+  always:
+    - name: Resume deploys
+      ansible.builtin.command: systemctl start homelab-git-pull.timer
+      when: deploys.stdout | default('') == 'active'
+    - name: Verify Core
+      ansible.builtin.include_tasks: verify.yml
+
+- name: Read what is left
+  ansible.builtin.include_tasks: plan.yml
+- name: Verify nothing chosen is still pending
+  ansible.builtin.assert:
+    that: >-
+      (pending.ordinary + pending.tailscale + (pending.docker if core_include_docker | bool else []))
+      | length == 0
+    fail_msg: packages chosen for this run are still pending
+  when: not ansible_check_mode
+- name: Look for a pending reboot afterwards
+  ansible.builtin.stat:
+    path: "{{ reboot_required }}"
+  register: reboot_after
+- name: Tell the owner what waits for them
+  ansible.builtin.debug:
+    msg:
+      reboot_pending: "{{ reboot_after.stat.exists }}"
+      install_by_hand_then_reboot: "{{ pending.reboot | map(attribute='name') | list }}"

@@ -1,0 +1,34 @@
+core_env:
+  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  DEBIAN_FRONTEND: noninteractive
+  NEEDRESTART_MODE: l   # list services, restart none beyond what a package does itself
+  LC_ALL: C
+core_include_docker: false   # true restarts every container; pass with -e
+min_free_gib: 5
+core_checkout: /srv/homelab/infra
+unit_dir: /etc/systemd/system
+lock_dir: /run/homelab-core-ansible.lock
+reboot_required: /run/reboot-required
+apt_unit: homelab-core-apt
+# Work that must not be running when packages change.
+busy_units: >-
+  homelab-backup.service homelab-kopia-backup.service homelab-kopia-verify-full.service
+  kopia-core-snapshot.service kopia-vault-snapshot@*.service btrfs-scrub@*.service
+  homelab-git-pull.service apt-daily.service apt-daily-upgrade.service {{ apt_unit }}.service
+busy_locks:
+  - /run/homelab-backup.lock
+  - /srv/homelab/runtime/hl-mutator.lock
+reconnect_delay: 20
+apt_retries: 180
+apt_delay: 10
+verify_retries: 30
+verify_delay: 10
+# What differs from before the upgrade (tasks/core/verify.yml). Evaluated lazily.
+state_now: "{{ now_raw.stdout | from_json }}"
+core_problems: >-
+  {{ (before.active | difference(state_now.active) | map('regex_replace', '^', 'not active: ') | list)
+  + (state_now.failed | difference(before.failed) | map('regex_replace', '^', 'newly failed: ') | list)
+  + (before.running | difference(state_now.running) | map('regex_replace', '^', 'container gone: ') | list)
+  + (state_now.unhealthy | difference(before.unhealthy) | map('regex_replace', '^', 'newly unhealthy: ') | list)
+  + ([] if state_now.tailscale == 'Running' else ['Tailscale is ' ~ state_now.tailscale])
+  + ([] if state_now.serve == before.serve else ['tailscale serve configuration changed']) }}

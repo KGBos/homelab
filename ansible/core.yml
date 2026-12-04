@@ -1,0 +1,25 @@
+# Core: apt non-security and Tailscale updates, and the overdue-update page.
+# Security updates stay with unattended-upgrades. Never reboots.
+- name: Maintain Core
+  hosts: core
+  gather_facts: false
+  become: true
+  vars_files: [core-vars.yml]
+  environment: "{{ core_env }}"
+  tasks:
+    - name: Pre-checks
+      ansible.builtin.import_tasks: tasks/core/prechecks.yml
+    - name: Take the lock
+      ansible.builtin.command: mkdir {{ lock_dir }}
+    - name: Work under the lock
+      block:
+        - name: Overdue-update page
+          ansible.builtin.import_tasks: tasks/core/alert.yml
+        - name: Updates
+          ansible.builtin.import_tasks: tasks/core/updates.yml
+      always:
+        - name: Release the lock
+          ansible.builtin.file:
+            path: "{{ lock_dir }}"
+            state: absent
+          when: not ansible_check_mode

@@ -1,0 +1,28 @@
+# The units run the checker from Core's own checkout, so it must be there first.
+- name: Look for the checker in Core's checkout
+  ansible.builtin.stat:
+    path: "{{ core_checkout }}/hosts/core/systemd/homelab-update-check"
+  register: checker
+- name: Pre-check, Core's checkout has the checker
+  ansible.builtin.assert:
+    that: checker.stat.exists and checker.stat.executable
+    fail_msg: "{{ core_checkout }} does not have homelab-update-check yet"
+- name: Install the overdue-update units
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../hosts/core/systemd/{{ item }}"
+    dest: "{{ unit_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [homelab-update-check.service, homelab-update-check.timer]
+  register: units
+- name: Reload systemd
+  ansible.builtin.command: systemctl daemon-reload
+  when: units is changed
+- name: See whether the timer is on
+  ansible.builtin.command: systemctl is-enabled homelab-update-check.timer
+  register: enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+- name: Turn the timer on
+  ansible.builtin.command: systemctl enable --now homelab-update-check.timer
+  when: enabled.stdout != 'enabled'

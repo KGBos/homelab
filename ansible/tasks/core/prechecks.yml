@@ -1,0 +1,87 @@
+# Read-only. Any failure, including an unreadable signal, ends the play before a change.
+- name: Read this machine's name
+  ansible.builtin.command: hostname -s
+  register: this_host
+  changed_when: false
+  check_mode: false
+- name: Refuse to run on any other machine
+  ansible.builtin.assert:
+    that: this_host.stdout == core_hostname
+    fail_msg: this is not the machine named in the inventory
+
+- name: Look for a lock
+  ansible.builtin.stat:
+    path: "{{ lock_dir }}"
+  register: lock
+- name: Pre-check, no run already in progress
+  ansible.builtin.assert:
+    that: not lock.stat.exists
+    fail_msg: "{{ lock_dir }} exists: a run is in progress, or a killed run left it (see ansible/README.md)"
+
+- name: Read free disk space
+  ansible.builtin.command: df -Pk /
+  register: df
+  changed_when: false
+  check_mode: false
+- name: Pre-check, enough free disk
+  ansible.builtin.assert:
+    that: (df.stdout_lines[-1].split()[3] | int) >= (min_free_gib | int) * 1048576
+    fail_msg: "less than {{ min_free_gib }} GiB free on /"
+
+- name: Look for a pending reboot
+  ansible.builtin.stat:
+    path: "{{ reboot_required }}"
+  register: reboot_flag
+- name: Pre-check, no reboot pending
+  ansible.builtin.assert:
+    that: not reboot_flag.stat.exists
+    fail_msg: Core is waiting for a reboot; the owner reboots it before the next run
+
+- name: Look for half-installed packages
+  ansible.builtin.command: dpkg --audit
+  register: audit
+  changed_when: false
+  check_mode: false
+- name: Pre-check, dpkg is consistent
+  ansible.builtin.assert:
+    that: audit.stdout | trim == ''
+    fail_msg: "dpkg --audit reports: {{ audit.stdout }}"
+
+- name: Look for backups, scrubs, deploys and apt runs
+  ansible.builtin.command: >-
+    systemctl list-units --plain --no-legend --no-pager
+    --state=active,activating,reloading,deactivating {{ busy_units }}
+  register: busy
+  changed_when: false
+  check_mode: false
+- name: Pre-check, no backup, scrub, deploy or apt run active
+  ansible.builtin.assert:
+    that: busy.stdout | trim == ''
+    fail_msg: "busy: {{ busy.stdout }}"
+- name: Look for the backup and deploy locks
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: lock_files
+  loop: "{{ busy_locks }}"
+- name: Pre-check, backup and deploy locks are free
+  ansible.builtin.command: flock -n {{ item.item }} true
+  loop: "{{ lock_files.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: false
+  check_mode: false
+
+- name: Read what is running now
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../hosts/core/systemd/homelab-update-check state"
+    executable: "{{ ansible_python_interpreter }}"
+  register: state_raw
+  changed_when: false
+  check_mode: false
+- name: Remember it
+  ansible.builtin.set_fact:
+    before: "{{ state_raw.stdout | from_json }}"
+- name: Pre-check, Tailscale is up
+  ansible.builtin.assert:
+    that: before.tailscale == 'Running'
+    fail_msg: "Tailscale is {{ before.tailscale }}"

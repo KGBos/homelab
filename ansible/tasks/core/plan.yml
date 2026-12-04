@@ -1,0 +1,10 @@
+- name: List pending updates by class
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../hosts/core/systemd/homelab-update-check plan"
+    executable: "{{ ansible_python_interpreter }}"
+  register: plan_raw
+  changed_when: false
+  check_mode: false
+- name: Remember them
+  ansible.builtin.set_fact:
+    pending: "{{ plan_raw.stdout | from_json }}"

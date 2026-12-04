@@ -1,0 +1,15 @@
+[Unit]
+Description=Page ntfy when Core apt updates have been pending too long
+After=network-online.target
+Wants=network-online.target
+# A check that cannot refresh, read or page must not go quiet.
+OnFailure=homelab-backup-onfailure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/homelab/infra/hosts/core/systemd/homelab-update-check
+Environment=HL_STALE_DAYS=14
+StateDirectory=homelab-update-check
+UMask=0077
+TimeoutStartSec=15min
+Nice=10

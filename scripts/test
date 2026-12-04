@@ -39,6 +39,7 @@ SUITES=(
   qbittorrent-state-backup
   kuma-monitor-ownership
   storage-dropout-watch
+  ansible-core
   ansible-nexus
 )
 

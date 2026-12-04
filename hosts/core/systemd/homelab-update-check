@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Core's pending apt updates: what they are, and a page when they sit too long.
+
+  homelab-update-check          refresh apt metadata, page ntfy if any package
+                                has been pending HL_STALE_DAYS (14) days
+  homelab-update-check plan     print pending packages by class, as JSON
+  homelab-update-check state    print what an upgrade must not break, as JSON
+
+`plan` and `state` change nothing and are used by ansible/core.yml, so the
+playbook and the page agree on what each package is. The ntfy topic is a
+credential: it reaches curl on stdin, never in arguments or logs.
+"""
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+DAY = 86400
+REPAGE_DAYS = 7
+CLASSES = ("held", "reboot", "security", "docker", "tailscale", "ordinary")
+# Kernel, boot loader, RAID, DKMS and firmware: the owner installs these and reboots.
+REBOOT = re.compile(r"^(linux-(image|headers|kbuild|compiler|base|modules)|grub|shim-|mdadm$|dkms$"
+                    r"|firmware-|(amd64|intel)-microcode$)|-dkms$")
+# Upgrading these restarts the Docker daemon or containerd, so every container.
+DOCKER = {"docker-ce", "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io"}
+TAILSCALE = {"tailscale", "tailscale-archive-keyring"}
+LINE = re.compile(r"^([^/\s]+)/(\S+) (\S+) \S+ \[upgradable from: ([^\]]+)\]$")
+# Units an upgrade must leave as it found them.
+UNITS = ("docker.service", "tailscaled.service", "ssh.service", "smbd.service", "cockpit.socket",
+         "beszel-agent.service", "statsd.service", "homelab-kopia-proxy.service",
+         "srv-data.mount", "srv-vault.mount")
+TIMERS = ("homelab-*.timer", "kopia-*.timer", "btrfs-scrub-*.timer", "apt-daily*.timer")
+
+
+def run(*argv):
+    env = dict(os.environ, LC_ALL="C")
+    return subprocess.run(argv, check=True, capture_output=True, text=True, env=env,
+                          timeout=600).stdout
+
+
+def classify(name, suites, held):
+    if name in held:
+        return "held"
+    if REBOOT.search(name):
+        return "reboot"
+    if any("-security" in suite for suite in suites.split(",")):
+        return "security"   # unattended-upgrades installs these
+    if name in DOCKER:
+        return "docker"
+    if name in TAILSCALE:
+        return "tailscale"
+    return "ordinary"
+
+
+def plan():
+    held = set(run("apt-mark", "showhold").split())
+    found = {kind: [] for kind in CLASSES}
+    for line in run("apt", "list", "--upgradable").splitlines():
+        match = LINE.match(line)
+        if match:
+            name, suites, new, old = match.groups()
+            found[classify(name, suites, held)].append({"name": name, "old": old, "new": new})
+        elif "upgradable" in line:
+            sys.exit("unreadable `apt list` line: " + line)
+    return found
+
+
+def lines(*argv):
+    return [line.split()[0] for line in run(*argv).splitlines() if line.strip()]
+
+
+def state():
+    units = ["systemctl", "list-units", "--plain", "--no-legend", "--no-pager"]
+    return {
+        "active": sorted(lines(*units, "--state=active", *UNITS, *TIMERS)),
+        "failed": sorted(lines(*units, "--state=failed")),
+        "running": sorted(lines("docker", "ps", "--format", "{{.Names}}")),
+        "unhealthy": sorted(lines("docker", "ps", "--filter", "health=unhealthy",
+                                  "--format", "{{.Names}}")),
+        "tailscale": json.loads(run("tailscale", "status", "--json"))["BackendState"],
+        "serve": json.loads(run("tailscale", "serve", "status", "--json") or "{}"),
+    }
+
+
+def page(title, body):
+    env = pathlib.Path(os.environ.get("NTFY_ENV", "/srv/homelab/secrets/uptime-kuma/ntfy.env"))
+    # Sibling pagers `source` this file, so accept `export ` and quotes.
+    values = dict(re.findall(r"^(?:export\s+)?(NTFY_SERVER|NTFY_TOPIC)=[\"']?([^\"'\n]*)",
+                             env.read_text(), re.M))
+    if not values.get("NTFY_SERVER") or not values.get("NTFY_TOPIC"):
+        sys.exit("page skipped: NTFY_SERVER or NTFY_TOPIC empty")
+    url = values["NTFY_SERVER"].rstrip("/") + "/" + values["NTFY_TOPIC"]
+    sent = subprocess.run(
+        ["curl", "-fsS", "-m", "15", "-o", "/dev/null", "-K", "-", "-H", "Title: " + title,
+         "-H", "Priority: high", "-H", "Tags: warning", "--data-binary", body],
+        input=f'url = "{url}"\n', text=True, capture_output=True)
+    if sent.returncode:
+        sys.exit("ntfy page failed (topic not logged)")
+
+
+def alert():
+    days = int(os.environ.get("HL_STALE_DAYS", "14"))
+    directory = pathlib.Path(os.environ.get("STATE_DIRECTORY", "/var/lib/homelab-update-check"))
+    store = directory / "pending.json"
+    run("apt-get", "update", "-qq", "-o", "APT::Update::Error-Mode=any")
+    found = plan()
+    old = json.loads(store.read_text()) if store.exists() else {}
+    now = int(time.time())
+    # Age runs from the first check that saw the package pending; a newer version
+    # arriving meanwhile does not restart it.
+    seen = {item["name"]: old.get("seen", {}).get(item["name"], now)
+            for items in found.values() for item in items}
+    overdue = {kind: [i["name"] for i in items if now - seen[i["name"]] >= days * DAY]
+               for kind, items in found.items()}
+    names = sorted(name for items in overdue.values() for name in items)
+    new = {"seen": seen, "paged": old.get("paged", 0),
+           "paged_names": [n for n in old.get("paged_names", []) if n in names]}
+
+    def save():
+        directory.mkdir(parents=True, exist_ok=True)
+        store.with_suffix(".tmp").write_text(json.dumps(new))
+        store.with_suffix(".tmp").replace(store)
+
+    save()
+    print(f"{len(seen)} package(s) pending, {len(names)} for {days} days or more")
+    if not names:
+        return
+    if set(names) <= set(new["paged_names"]) and now - new["paged"] < REPAGE_DAYS * DAY:
+        return
+    body = [f"{kind} ({len(items)}): {', '.join(items[:15])}{' …' if len(items) > 15 else ''}"
+            for kind, items in overdue.items() if items]
+    body.append("See ansible/README.md, Core. journalctl -u homelab-update-check.service")
+    page(f"Core: updates pending {days}+ days", "\n".join(body))
+    new.update(paged=now, paged_names=names)
+    save()
+
+
+if __name__ == "__main__":
+    command = sys.argv[1] if len(sys.argv) > 1 else "alert"
+    if command == "alert":
+        alert()
+    elif command in ("plan", "state"):
+        print(json.dumps(plan() if command == "plan" else state()))
+    else:
+        sys.exit("usage: homelab-update-check [alert|plan|state]")

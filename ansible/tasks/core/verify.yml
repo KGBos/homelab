@@ -1,0 +1,17 @@
+- name: Read what is running now
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../hosts/core/systemd/homelab-update-check state"
+    executable: "{{ ansible_python_interpreter }}"
+  register: now_raw
+  changed_when: false
+  check_mode: false
+  until: now_raw.rc == 0 and core_problems | length == 0
+  retries: "{{ verify_retries }}"
+  delay: "{{ verify_delay }}"
+  failed_when: false
+- name: Verify services, containers, mounts and Tailscale are as before
+  ansible.builtin.assert:
+    that:
+      - now_raw.rc == 0
+      - core_problems | length == 0
+    fail_msg: "{{ core_problems if now_raw.rc == 0 else now_raw.stdout }}"
