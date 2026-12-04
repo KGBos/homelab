@@ -3,6 +3,7 @@
 # "Require review from Code Owners" turned on.
 # Merging deploys to Core, so keep anything that runs on a host or grants
 # access listed here. Routine app updates and documentation stay unowned.
+# (test comment: checking that the owner-review block holds; not for merge)
 
 /.github/                                    @KGBos
 /config/                                     @KGBos
