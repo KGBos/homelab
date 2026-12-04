@@ -119,6 +119,10 @@ It needs an existing LaunchAgent (the webhook URL is read from it and never
 printed) and `webhook.secret` in the watcher state directory. A failed apply
 restores the previous LaunchAgent and program; `ROLLBACK_FAILED` means check the
 watcher by hand using the [host README](../README.md#roll-back). Re-running an
-interrupted apply with the same files repeats the install. The checks do not
+interrupted apply restores the previous watcher; running it again with the same
+files repeats the install. If the process was killed outright, check
+`launchctl print gui/$(id -u)/com.leon.storage-dropout-watch` and, if the job is
+not loaded, `launchctl bootstrap gui/$(id -u)
+~/Library/LaunchAgents/com.leon.storage-dropout-watch.plist`. The checks do not
 prove the new interpreter can read every external volume; look at `latest.json`
 and `launchd.err.log` after the first install.

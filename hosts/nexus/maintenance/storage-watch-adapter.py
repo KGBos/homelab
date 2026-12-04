@@ -17,6 +17,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -74,6 +75,8 @@ class StorageWatchAdapter(base.NexusAdapter):
         if (entry.get("source") != "https://github.com/KGBos/homelab"
                 or not re.fullmatch(r"3\.13\.\d+", str(entry.get("python", {}).get("version")))):
             raise RuntimeError("storage watcher policy must pin this repository and an exact Python 3.13")
+        if entry.get("verification") != ["storage-watch-running", "storage-watch-latest", "storage-watch-event"]:
+            raise RuntimeError("storage watcher policy must declare its three verification checks")
         if "pending-reboot-conflict" not in host.get("eligibility_gates", []):
             raise RuntimeError("Nexus policy must retain the pending-reboot gate")
         self.entry = entry
@@ -264,6 +267,12 @@ class StorageWatchAdapter(base.NexusAdapter):
 
     # Mutation
 
+    def require_uv(self) -> None:
+        try:
+            self.command([self.uv, "--version"])
+        except RuntimeError as exc:
+            raise RuntimeError("uv is not runnable; install it or put it on PATH") from exc
+
     def install(self, commit: str) -> None:
         self.command([self.uv, "tool", "install", "--force", "--reinstall", "--managed-python",
                       "--python", self.entry["python"]["version"],
@@ -275,34 +284,57 @@ class StorageWatchAdapter(base.NexusAdapter):
         os.chmod(temporary, self.plist.stat().st_mode & 0o777)
         os.replace(temporary, self.plist)
 
-    def reload(self) -> None:
+    def reload(self) -> dt.datetime:
+        """Restart the job; returns a time at which the old process was gone."""
+        old = self.job_pid()
         try:
             self.command([self.launchctl, "bootout", f"{self.domain}/{self.label}"])
         except RuntimeError:
             pass  # not loaded
+        for _ in range(30):
+            if old is None or not self.alive(old):
+                break
+            self.sleep(1)
+        else:
+            raise RuntimeError("the previous watcher process did not exit")
         for attempt in range(3):
+            # Its last latest.json write is now at least two seconds in the past.
             self.sleep(2)
+            since = self.clock()
             try:
                 self.command([self.launchctl, "bootstrap", self.domain, str(self.plist)])
-                return
+                break
             except RuntimeError:
                 if attempt == 2:
                     raise
+        return since
+
+    def alive(self, pid: int) -> bool:
+        try:
+            return bool((self.command([self.ps, "-o", "command=", "-p", str(pid)]).stdout or "").strip())
+        except RuntimeError:
+            return False  # ps exits nonzero for a PID that is gone
 
     def restore(self, previous_plist: Path, previous_commit: str | None) -> bool:
         good = True
-        steps = [lambda: self.write_plist(previous_plist.read_bytes()), self.reload]
         if previous_commit:
-            steps.insert(0, lambda: self.install(previous_commit))
-        for step in steps:
             try:
-                step()
+                self.install(previous_commit)
             except ERRORS:
                 good = False
-        if good:
-            self.sleep(10)
-            good = self.job_pid() is not None
-        return good
+        try:
+            self.write_plist(previous_plist.read_bytes())
+            since = self.reload().replace(microsecond=0)
+        except ERRORS:
+            return False
+        deadline = self.clock() + dt.timedelta(seconds=self.verify_timeout)
+        while True:
+            self.sleep(5)
+            updated = self.latest_updated()
+            if self.job_pid() is not None and updated is not None and updated >= since:
+                return good
+            if self.clock() >= deadline:
+                return False
 
     def _apply_locked(self, plan_file: Path, approval_digest: str | None, authorization: Path | None,
                       close_failed: bool) -> dict:
@@ -359,6 +391,7 @@ class StorageWatchAdapter(base.NexusAdapter):
                                      "message": "the watcher state changed since planning; plan again"}], gates)
             # Everything that can refuse the run happens before the first change.
             self.render(target, self.webhook_url())
+            self.require_uv()
             if not (self.watch_state / "webhook.secret").is_file():
                 raise RuntimeError("the webhook secret file is missing")
             base.require_fresh_authorization(proof)
@@ -379,22 +412,27 @@ class StorageWatchAdapter(base.NexusAdapter):
                 raise RuntimeError("APPLY_NOT_AUTHORIZED: resume requires the original consumed Core proof")
             if blockers:
                 raise RuntimeError("resume deferred by an eligibility gate; retry when it passes")
+            self.require_uv()
 
         findings = []
-        since = self.clock()
         try:
             content = self.render(target, self.webhook_url())
             self.install(target)
             (self.home / "Library/Logs" / ARTIFACT).mkdir(parents=True, exist_ok=True)
-            since = self.clock()
             self.write_plist(content)
-            self.reload()
+            since = self.reload()
+            state["loaded_at"] = since.isoformat()
+            self._atomic_json(progress_path, state)
             checks = self.wait_for_watcher(target, since)
         except ERRORS as exc:
             findings.append({"severity": "error", "code": "WATCHER_APPLY_FAILED",
                              "message": base.sanitize(str(exc)) if isinstance(exc, RuntimeError)
                              else type(exc).__name__})
             checks = []
+        except BaseException:
+            # Interrupted: never leave Nexus unwatched. The run stays resumable.
+            self.restore(previous_path, state["previous_commit"])
+            raise
         good = bool(checks) and all(row["status"] == "pass" for row in checks)
         if good:
             status, outcome = "applied", "HEALTHY"
@@ -429,7 +467,8 @@ class StorageWatchAdapter(base.NexusAdapter):
                 raise ValueError("incomplete")
         except ERRORS as exc:
             raise RuntimeError("no completed storage watcher apply for this run ID") from exc
-        checks = self.watcher_checks(applied["changes"][0]["after"], parse_when(state["started_at"]))
+        checks = self.watcher_checks(applied["changes"][0]["after"],
+                                     parse_when(state.get("loaded_at") or applied["finished_at"]))
         checks += self.verify_services()
         return {"host": base.HOST, "run_id": run_id, "observed_at": base.now(),
                 "probes": {row["check"]: {"status": row["status"], "message": row["message"]}
@@ -467,6 +506,13 @@ def main() -> int:
     verify = sub.add_parser("verify", help="print read-only probes for Core's verify phase")
     verify.add_argument("--run-id", required=True, type=base.run_uuid)
     args = parser.parse_args()
+
+    def interrupted(_signum, _frame):
+        raise KeyboardInterrupt
+
+    # A dropped shell or a stop request must reach the restore in apply.
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGHUP, interrupted)
     adapter = StorageWatchAdapter()
     try:
         if args.command == "check":

@@ -289,7 +289,9 @@ approval: the reviewed plan digest and a consumed Core authorization. The plan
 installs only the last watcher commit in the checkout, which must be on
 `origin/master`. All Nexus gates apply. A failed install or watcher check
 restores the LaunchAgent in use before the run and the previously installed
-commit, then reloads; `.pre-install` keeps the LaunchAgent from before the first
+commit, then reloads; an interrupted apply does the same. The artifact's
+`verification` checks join the host list in Core's `verify` for any run that
+changes it. `.pre-install` keeps the LaunchAgent from before the first
 install and is never overwritten.
 
 On macOS the `pending-reboot-conflict` gate means an update staged for restart

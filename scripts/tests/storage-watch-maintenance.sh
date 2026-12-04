@@ -83,7 +83,7 @@ class Host:
         self.offset = dt.timedelta()
         self.idle_ns = 10**12
         self.free = 10**12
-        self.broken = self.fail_install = self.interrupt = False
+        self.broken = self.fail_install = self.interrupt = self.no_uv = self.silent = False
         self.mutations = []
         self.adapter = watch.StorageWatchAdapter(
             root=repo, runner=self.run, system="Darwin", username="leon", brew="/brew",
@@ -99,6 +99,14 @@ class Host:
     def sleep(self, seconds):
         self.offset += dt.timedelta(seconds=seconds)
 
+    def beat(self, latest=True, start=True):
+        stamp = self.clock().isoformat(timespec="seconds")
+        if latest:
+            (self.watch / "latest.json").write_text(json.dumps({"updated_at": stamp}))
+        if start:
+            with (self.watch / "events.jsonl").open("a") as log:
+                log.write(json.dumps({"event_type": "watcher_start", "timestamp": stamp}) + "\n")
+
     def installed(self):
         found = list(self.python.parent.parent.glob("lib/*/site-packages/*/direct_url.json"))
         return json.loads(found[0].read_text())["vcs_info"]["commit_id"] if found else None
@@ -109,6 +117,8 @@ class Host:
         if argv[0] == "git":
             return subprocess.run(argv, **kwargs)
         if argv[0] == "/uv":
+            if argv[1:] == ["--version"]:
+                return done("uv 0\n", 127 if self.no_uv else 0)
             self.mutations.append(argv)
             commit = argv[-1].split("@")[1].split("#")[0]
             if self.fail_install and commit == self.fail_install:
@@ -124,20 +134,22 @@ class Host:
                 return done("\tstate = running\n\tpid = 42\n") if self.loaded else done(code=113)
             self.mutations.append(argv)
             if argv[1] == "bootout":
+                if self.silent and self.loaded:
+                    self.beat()  # the old process writes until it is stopped
                 self.loaded = None
                 return done()
             if self.interrupt:
                 self.interrupt = False
                 raise KeyboardInterrupt
             self.loaded = plistlib.loads(self.plist.read_bytes())["ProgramArguments"]
-            if self.loaded[0] == str(self.python) and self.broken != self.installed() and self.broken is not True:
-                stamp = self.clock().isoformat(timespec="seconds")
-                (self.watch / "latest.json").write_text(json.dumps({"updated_at": stamp}))
-                with (self.watch / "events.jsonl").open("a") as log:
-                    log.write(json.dumps({"event_type": "watcher_start", "timestamp": stamp}) + "\n")
+            new = self.loaded[0] == str(self.python)
+            if not new:
+                self.beat(start=False)
+            elif self.broken is not True and self.broken != self.installed():
+                self.beat(latest=not self.silent)
             return done()
         if argv[0] == "/ps":
-            return done(" ".join(self.loaded or []) + "\n")
+            return done(" ".join(self.loaded) + "\n") if self.loaded else done(code=1)
         if argv[0] == str(self.python):
             return done("3.13.18\n")
         if argv[0] == "/ioreg":
@@ -180,6 +192,15 @@ class Host:
         plan, plan_file, proof = prepared
         return self.adapter.apply(plan_file, plan["plan_digest"], proof)
 
+    def core_verify(self, run_id):
+        path = self.private / "observation.json"
+        path.write_text(json.dumps(self.adapter.verify(run_id)))
+        done = subprocess.run([sys.executable, str(CTL), "--state-dir", str(self.core), "verify",
+                               "--host", "nexus", "--run-id", run_id, "--observation-file", str(path)],
+                              text=True, capture_output=True)
+        assert done.returncode in (0, 2), done.stderr
+        return json.loads(done.stdout)
+
     def untouched(self):
         assert self.plist.read_bytes() == self.legacy
         assert not self.mutations, self.mutations
@@ -215,13 +236,35 @@ assert host.installed() == first
 count = len(host.mutations)
 assert host.apply(prepared) == done and len(host.mutations) == count  # replay
 host.ctl("record", value=done)
-observation = host.adapter.verify(plan["run_id"])
-path = host.private / "observation.json"
-path.write_text(json.dumps(observation))
-verified = json.loads(host.ctl("verify", "--host", "nexus", "--run-id", plan["run_id"],
-                               "--observation-file", str(path)))
+verified = host.core_verify(plan["run_id"])
 assert verified["result"] == "HEALTHY", verified
+assert results(verified)["storage-watch-latest"] == "pass", verified
 assert host.adapter.check()["result"] == "HEALTHY"
+
+# A watcher that dies after a good apply cannot verify HEALTHY on Core.
+host = Host("died")
+prepared = host.prepare()
+host.ctl("record", value=host.apply(prepared))
+host.loaded = None
+host.offset += dt.timedelta(minutes=5)
+verified = host.core_verify(prepared[0]["run_id"])
+assert verified["result"] == "PATCHED_VERIFY_FAILED", verified
+assert results(verified)["storage-watch-running"] == "fail", verified
+
+# The old process's last write does not count for a new one that never writes.
+host = Host("silent")
+host.silent = True
+result = host.apply(host.prepare())
+assert result["result"] == "PATCHED_VERIFY_FAILED", result
+assert results(result)["storage-watch-latest"] == "fail", result
+assert any(f["code"] == "ROLLED_BACK" for f in result["findings"]), result
+
+# A missing uv refuses before anything changes.
+host = Host("no-uv")
+prepared = host.prepare()
+host.no_uv = True
+refused(lambda: host.apply(prepared), "uv is not runnable")
+host.untouched()
 
 # Refused apply: every gate stops the run with nothing changed.
 def gate(name, arrange, check_name):
@@ -266,6 +309,8 @@ assert result["changes"][0]["status"] == "failed"
 assert any(f["code"] == "ROLLED_BACK" for f in result["findings"]), result
 assert host.plist.read_bytes() == host.legacy and host.loaded[0] == "/legacy/python"
 host.ctl("record", value=result)
+verified = host.core_verify(result["run_id"])
+assert verified["result"] == "PATCHED_VERIFY_FAILED", verified
 
 host = Host("install-fails")
 host.fail_install = first
@@ -282,6 +327,7 @@ try:
     raise AssertionError("not interrupted")
 except KeyboardInterrupt:
     pass
+assert host.loaded and host.loaded[0] == "/legacy/python" and host.plist.read_bytes() == host.legacy
 result = host.apply(prepared)
 assert result["result"] == "HEALTHY", result
 assert host.plist.with_name(host.plist.name + ".pre-install").read_bytes() == host.legacy

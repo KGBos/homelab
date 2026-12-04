@@ -336,6 +336,11 @@
             "uv-managed-python",
             "keep-pre-install-plist",
             "restore-previous-on-failure"
+          ],
+          "verification": [
+            "storage-watch-running",
+            "storage-watch-latest",
+            "storage-watch-event"
           ]
         },
         {

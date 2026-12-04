@@ -84,6 +84,18 @@ VERIFY_ADAPTERS = {
         "platforms": ("macos",),
         "summary": "Helix SMB share is mounted from Core",
     },
+    "storage-watch-running": {
+        "platforms": ("macos",),
+        "summary": "storage watcher runs the reviewed commit under the pinned Python",
+    },
+    "storage-watch-latest": {
+        "platforms": ("macos",),
+        "summary": "storage watcher is writing fresh state",
+    },
+    "storage-watch-event": {
+        "platforms": ("macos",),
+        "summary": "storage watcher start reached its event log",
+    },
     "docker-health": {
         "platforms": ("debian",),
         "summary": "Docker engine is healthy",
@@ -237,12 +249,20 @@ def validate_result(result: dict) -> None:
     _validate_schema(result, schema, "$")
 
 
-def declared_checks(policy: dict, host: str) -> list[str]:
+def declared_checks(policy: dict, host: str, changes: list[dict] | tuple = ()) -> list[str]:
     declared = policy["hosts"][host].get("verification", [])
     if not isinstance(declared, list) or any(not isinstance(item, str) or not item for item in declared):
         raise ValueError(f"{host} verification policy is invalid")
     if not declared:
         raise ValueError(f"{host} verification policy is empty")
+    # An artifact's own checks apply only to runs whose changes include it.
+    changed = {item.get("artifact") for item in changes}
+    for artifact in policy["hosts"][host].get("artifacts", []):
+        if artifact.get("id") in changed:
+            extra = artifact.get("verification", [])
+            if not isinstance(extra, list) or any(not isinstance(item, str) or not item for item in extra):
+                raise ValueError(f"{host} {artifact['id']} verification policy is invalid")
+            declared = list(declared) + [item for item in extra if item not in declared]
     unknown = [item for item in declared if item not in VERIFY_ADAPTERS]
     if unknown:
         raise ValueError(f"{host} declares unknown verification check(s): {', '.join(unknown)}")
@@ -308,9 +328,10 @@ def observation_for_check(host_obs: dict, check: str) -> dict | None:
     return {"status": status, "message": sanitize(message)}
 
 
-def evaluate_checks(policy: dict, host: str, host_obs: dict, *, pending: bool) -> list[dict]:
+def evaluate_checks(policy: dict, host: str, host_obs: dict, *, pending: bool,
+                    changes: list[dict] | tuple = ()) -> list[dict]:
     rows = []
-    for check in declared_checks(policy, host):
+    for check in declared_checks(policy, host, changes):
         if pending:
             rows.append({"check": check, "status": "pending",
                          "message": "verification deferred until approved reboot/resume"})
@@ -962,7 +983,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
     reboot_performed = reboot_performed_from(previous, host_obs, args.reboot_performed)
     reboot_required = bool(previous.get("reboot_required"))
     pending = reboot_required and not reboot_performed
-    checks = evaluate_checks(policy, host, host_obs, pending=pending)
+    checks = evaluate_checks(policy, host, host_obs, pending=pending,
+                             changes=previous.get("changes", []))
     state, extra_findings = verify_outcome(previous, checks, reboot_required, reboot_performed)
 
     resume = int(previous.get("resume_generation", 0))
