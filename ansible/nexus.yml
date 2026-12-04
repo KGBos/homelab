@@ -14,11 +14,14 @@
       block:
         - name: Storage watcher
           ansible.builtin.import_tasks: tasks/watcher.yml
-        - name: Homebrew
-          ansible.builtin.import_tasks: tasks/brew.yml
-        - name: Verify the watcher after Homebrew
-          ansible.builtin.include_tasks: tasks/verify-watcher.yml
-          when: not ansible_check_mode
+        - name: Homebrew, then the watcher again even if Homebrew failed
+          block:
+            - name: Homebrew
+              ansible.builtin.import_tasks: tasks/brew.yml
+          always:
+            - name: Verify the watcher after Homebrew
+              ansible.builtin.include_tasks: tasks/verify-watcher.yml
+              when: not ansible_check_mode
       always:
         - name: Release the lock
           ansible.builtin.file:

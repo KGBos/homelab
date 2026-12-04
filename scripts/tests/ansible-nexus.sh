@@ -90,6 +90,8 @@ elif name == "brew":
         changed()
     elif args[0] == "upgrade":
         changed(); upgraded.write_text("")
+        if cfg["brew_fails"]:
+            sys.exit(1)
     elif args[0] == "outdated" and not upgraded.exists():
         print("jq")
     elif args[0] == "doctor":
@@ -117,7 +119,7 @@ class Box:
         (self.watch / "latest.json").write_text("{}")
         os.utime(self.watch / "latest.json", (0, 0))
         self.cfg = {"free_kib": 10**8, "idle_ns": 10**13, "backup": 0, "broken": False,
-                    "hung": False, "no_uv": 0, "uv_fails": ""}
+                    "hung": False, "no_uv": 0, "uv_fails": "", "brew_fails": False}
         self.index = self.dir / "index.plist"
         self.index.write_bytes(plistlib.dumps({"ProductPaths": {}}))
         variables = {"nexus_hostname": host_name, "nexus_home": str(self.home),
@@ -227,5 +229,12 @@ box.cfg.update(broken=True, uv_fails="1" * 40)
 code, out = box.play()
 assert code != 0 and "reinstalling" in out, out
 assert box.plist.read_bytes() == good and box.changes().count("launchctl bootstrap") == 2, box.changes()
+
+# The watcher is checked again even when Homebrew fails.
+box = Box("brew-fails")
+box.cfg["brew_fails"] = True
+code, out = box.play()
+assert code != 0 and out.count("TASK [Verify the watcher runs and writes fresh state]") == 3, out
+assert not (box.home / ".state/nexus-ansible.lock").exists()
 print("ansible nexus trial tests passed")
 PY
