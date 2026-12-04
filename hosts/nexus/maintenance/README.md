@@ -118,9 +118,10 @@ python3 $A verify --run-id "$run_id" > "$private_dir/observation.json"
 It needs an existing LaunchAgent (the webhook URL is read from it and never
 printed) and `webhook.secret` in the watcher state directory. A failed apply
 restores the previous LaunchAgent and program; `ROLLBACK_FAILED` means check the
-watcher by hand using the [host README](../README.md#roll-back). Re-running an
-interrupted apply restores the previous watcher; running it again with the same
-files repeats the install. If the process was killed outright, check
+watcher by hand using the [host README](../README.md#roll-back). Interrupting an apply
+restores the previous watcher; running apply again with the same files repeats
+the install. If the process was killed outright, or interrupted again during
+that restore, check
 `launchctl print gui/$(id -u)/com.leon.storage-dropout-watch` and, if the job is
 not loaded, `launchctl bootstrap gui/$(id -u)
 ~/Library/LaunchAgents/com.leon.storage-dropout-watch.plist`. The checks do not
