@@ -35,13 +35,26 @@
     - name: Clear the finished unit
       ansible.builtin.command: systemctl stop {{ apt_unit }}.service
   rescue:
-    # A unit still running is left alone: stopping it would kill dpkg.
+    - name: See whether apt is still running
+      ansible.builtin.command: systemctl show -p ActiveState --value {{ apt_unit }}.service
+      register: apt_now
+      changed_when: false
+      failed_when: false
+    # An unreadable state counts as running. A running unit is left alone:
+    # stopping it would kill dpkg.
+    - name: Remember it
+      ansible.builtin.set_fact:
+        apt_running: "{{ apt_now.rc != 0 or apt_now.stdout not in ['active', 'failed', 'inactive'] }}"
     - name: Clear a failed unit
       ansible.builtin.command: systemctl reset-failed {{ apt_unit }}.service
       failed_when: false
-      when: apt_state.stdout | default('') == 'failed'
+      when: apt_now.stdout == 'failed'
     - name: Report the failed upgrade
       ansible.builtin.fail:
         msg: >-
-          the upgrade did not finish cleanly; check `systemctl status {{ apt_unit }}`
-          and `dpkg --audit` on Core
+          {{ 'apt is still running on Core: deploys stay paused and the lock stays; finish by
+          hand as in ansible/README.md, Core. Dependency marks to restore: '
+          ~ (upgrade + upgrade_tailscale) | intersect(auto.stdout_lines) | join(' ')
+          if apt_running else
+          'the upgrade did not finish cleanly; check `systemctl status ' ~ apt_unit ~
+          '` and `dpkg --audit` on Core' }}

@@ -18,6 +18,10 @@ busy_units: >-
 busy_locks:
   - /run/homelab-backup.lock
   - /srv/homelab/runtime/hl-mutator.lock
+# Ride out a tailscaled or sshd restart at any point, not only right after apt
+# starts. SSH retries back off up to 30 s, so 30 of them is about 13 minutes.
+ansible_ssh_retries: 30
+apt_running: false   # set when a run gives up on an apt unit that has not finished
 reconnect_delay: 20
 apt_retries: 180
 apt_delay: 10
@@ -30,5 +34,6 @@ core_problems: >-
   + (state_now.failed | difference(before.failed) | map('regex_replace', '^', 'newly failed: ') | list)
   + (before.running | difference(state_now.running) | map('regex_replace', '^', 'container gone: ') | list)
   + (state_now.unhealthy | difference(before.unhealthy) | map('regex_replace', '^', 'newly unhealthy: ') | list)
+  + (state_now.starting | difference(before.starting) | map('regex_replace', '^', 'still starting: ') | list)
   + ([] if state_now.tailscale == 'Running' else ['Tailscale is ' ~ state_now.tailscale])
   + ([] if state_now.serve == before.serve else ['tailscale serve configuration changed']) }}

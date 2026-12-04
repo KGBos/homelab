@@ -5,8 +5,10 @@
                                 has been pending HL_STALE_DAYS (14) days
   homelab-update-check plan     print pending packages by class, as JSON
   homelab-update-check state    print what an upgrade must not break, as JSON
+  homelab-update-check refused [--docker] NAME...
+                                print the names a run must not install, as JSON
 
-`plan` and `state` change nothing and are used by ansible/core.yml, so the
+`plan`, `state` and `refused` change nothing and are used by ansible/core.yml, so the
 playbook and the page agree on what each package is. The ntfy topic is a
 credential: it reaches curl on stdin, never in arguments or logs.
 """
@@ -68,8 +70,19 @@ def plan():
     return found
 
 
+def refused(args):
+    """Names apt would touch, new dependencies included, that a run must leave alone."""
+    leave = {"held", "reboot"} if "--docker" in args else {"held", "reboot", "docker"}
+    held = set(run("apt-mark", "showhold").split())
+    return [name for name in args if name != "--docker" and classify(name, "", held) in leave]
+
+
 def lines(*argv):
     return [line.split()[0] for line in run(*argv).splitlines() if line.strip()]
+
+
+def containers(only):
+    return sorted(lines("docker", "ps", "--filter", only, "--format", "{{.Names}}"))
 
 
 def state():
@@ -77,9 +90,10 @@ def state():
     return {
         "active": sorted(lines(*units, "--state=active", *UNITS, *TIMERS)),
         "failed": sorted(lines(*units, "--state=failed")),
-        "running": sorted(lines("docker", "ps", "--format", "{{.Names}}")),
-        "unhealthy": sorted(lines("docker", "ps", "--filter", "health=unhealthy",
-                                  "--format", "{{.Names}}")),
+        # Plain `docker ps` also lists crash-looping (restarting) containers.
+        "running": containers("status=running"),
+        "starting": containers("health=starting"),
+        "unhealthy": containers("health=unhealthy"),
         "tailscale": json.loads(run("tailscale", "status", "--json"))["BackendState"],
         "serve": json.loads(run("tailscale", "serve", "status", "--json") or "{}"),
     }
@@ -109,11 +123,15 @@ def alert():
     found = plan()
     old = json.loads(store.read_text()) if store.exists() else {}
     now = int(time.time())
-    # Age runs from the first check that saw the package pending; a newer version
-    # arriving meanwhile does not restart it.
-    seen = {item["name"]: old.get("seen", {}).get(item["name"], now)
-            for items in found.values() for item in items}
-    overdue = {kind: [i["name"] for i in items if now - seen[i["name"]] >= days * DAY]
+    # Age runs from the first check that saw the package pending. A newer candidate
+    # does not restart it; a changed installed version (it was upgraded) does.
+    seen = {}
+    for items in found.values():
+        for item in items:
+            before = old.get("seen", {}).get(item["name"], {})
+            since = before["since"] if before.get("old") == item["old"] else now
+            seen[item["name"]] = {"since": since, "old": item["old"]}
+    overdue = {kind: [i["name"] for i in items if now - seen[i["name"]]["since"] >= days * DAY]
                for kind, items in found.items()}
     names = sorted(name for items in overdue.values() for name in items)
     new = {"seen": seen, "paged": old.get("paged", 0),
@@ -144,5 +162,7 @@ if __name__ == "__main__":
         alert()
     elif command in ("plan", "state"):
         print(json.dumps(plan() if command == "plan" else state()))
+    elif command == "refused":
+        print(json.dumps(refused(sys.argv[2:])))
     else:
-        sys.exit("usage: homelab-update-check [alert|plan|state]")
+        sys.exit("usage: homelab-update-check [alert|plan|state|refused]")

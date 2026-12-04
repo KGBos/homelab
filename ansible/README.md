@@ -99,7 +99,7 @@ after a reboot.
 | Event | Affected | Checked after a run |
 | --- | --- | --- |
 | Tailscale upgrade (`tailscaled` restarts) | every named service in [`tailscale/services.tsv`](../hosts/core/tailscale/services.tsv); tailnet SSH, Samba and Cockpit; `homelab-kopia-proxy` and the Kopia snapshots and backups to Nexus; tailnet DNS through Pi-hole; the Beszel and Stats agents' remote view | `tailscaled` up, serve configuration unchanged, listed units active |
-| Docker or containerd upgrade (opt-in) | every container, so every app, Pi-hole DNS and Uptime Kuma included; container alerts | the same containers run, none newly unhealthy |
+| Docker or containerd upgrade (opt-in) | every container, so every app, Pi-hole DNS and Uptime Kuma included; container alerts | the same containers run (not restarting), health checks finished, none newly unhealthy |
 | Reboot (owner only) | all of the above, the `/srv/data` and `/srv/vault` mounts, Home Assistant on the LAN and every timer | nothing: check `scripts/status` and `systemctl --failed` afterwards |
 | Ordinary packages | whatever their own install scripts restart, such as Samba, SSH or Cockpit | listed units, mounts and timers active; no newly failed unit |
 
@@ -117,7 +117,12 @@ Avoid starting a run just before the nightly backups; the checks do not stop
 their timers. `homelab-git-pull.timer` is paused while packages change.
 
 apt runs in the transient unit `homelab-core-apt`, so a dropped SSH session
-does not interrupt it. A failed or killed run can leave the lock
+does not interrupt it, and the play retries SSH until the connection is back.
+If the play gives up while apt is still running, deploys stay paused and the
+lock stays: wait until `systemctl show -p ActiveState homelab-core-apt` is no
+longer `activating`, check `dpkg --audit`, run `sudo apt-mark auto` on the
+names the play printed, then `sudo systemctl stop homelab-core-apt`, remove the
+lock and start the deploy timer. A failed or killed run can leave the lock
 (`sudo rmdir /run/homelab-core-ansible.lock` once no run is active), the paused
 deploy timer (`sudo systemctl start homelab-git-pull.timer`) or the unit
 (`systemctl status homelab-core-apt`). There is no automatic apt rollback; old

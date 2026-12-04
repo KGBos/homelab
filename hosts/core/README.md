@@ -16,10 +16,10 @@ keys, SSH keys, Docker credentials, or application secrets.
 - `packages.txt` records required host capabilities; vendor-repository package
   names are documented rather than blindly passed to apt.
 - Debian security updates come from `unattended-upgrades`, which Core keeps.
-  Host updates are moving to Ansible
-  ([#59](https://github.com/KGBos/homelab/issues/59), a Nexus trial so far).
-  Until Ansible covers Core, its non-security apt and Tailscale updates are
-  manual, and nothing alerts when they fall behind.
+  Non-security apt and Tailscale updates are applied with
+  [`ansible/core.yml`](../../ansible/README.md#core) after approval, and a daily
+  check pages when any update has been pending 14 days. Both start with the
+  first approved live run; until then those updates are manual and unalerted.
 
 ## Base OS
 

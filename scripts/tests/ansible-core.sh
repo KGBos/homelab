@@ -37,12 +37,13 @@ PENDING = {
 }
 
 FAKE = r'''#!/usr/bin/env python3
-import json, pathlib, sys
+import json, pathlib, sys, time
 box = pathlib.Path(__file__).resolve().parent.parent
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 cfg = json.loads((box / "cfg.json").read_text())
 state = json.loads((box / "state.json").read_text()) if (box / "state.json").exists() else {
-    "pending": cfg["pending"], "deploys": "active", "unit": "", "enabled": False, "lost": False}
+    "pending": cfg["pending"], "deploys": "active", "unit": "", "enabled": False, "lost": False,
+    "starting": False}
 def save():
     (box / "state.json").write_text(json.dumps(state))
 def changed():
@@ -83,6 +84,9 @@ elif name == "systemd-run":
         for item in chosen:
             state["pending"].pop(item, None)
         state["lost"] = cfg["loses_container"]
+        state["starting"] = cfg["stays_starting"]
+    if cfg["apt_hangs"]:
+        state["unit"] = "activating"
     save()
 elif name == "journalctl":
     print("fake apt log")
@@ -101,7 +105,11 @@ elif name == "systemctl":
         print("enabled" if state["enabled"] else "disabled")
         sys.exit(0 if state["enabled"] else 1)
     elif args[0] == "show":
-        print(state["unit"])
+        if cfg["outage"] and not (box / "down-until").exists():
+            (box / "down-until").write_text(str(time.time() + cfg["outage"]))
+            print("activating")
+        else:
+            print(state["unit"])
     else:
         changed()
         if args == ["stop", "homelab-git-pull.timer"]:
@@ -112,10 +120,24 @@ elif name == "systemctl":
             state["enabled"] = True
         save()
 elif name == "docker":
-    if "--filter" not in args:
+    only = args[args.index("--filter") + 1]
+    if only == "status=running":
         print("pihole" if state["lost"] else "pihole\nimmich")
+    elif only == "health=starting" and state["starting"]:
+        print("immich")
 elif name == "tailscale":
     print(json.dumps({"BackendState": cfg["tailscale"]} if args[0] == "status" else {"TCP": {"443": {}}}))
+'''
+
+# Stands in for ssh: runs the command here, and refuses while the link is "down".
+SSH = r'''#!/usr/bin/env python3
+import os, pathlib, sys, time
+down = pathlib.Path(__file__).resolve().parent.parent / "down-until"
+if "-O" in sys.argv:
+    sys.exit(0)
+if down.exists() and time.time() < float(down.read_text()):
+    os._exit(255)
+os.execv("/bin/sh", ["/bin/sh", "-c", sys.argv[-1]])
 '''
 
 class Box:
@@ -129,7 +151,8 @@ class Box:
             (self.dir / "bin" / tool).chmod(0o755)
         self.cfg = {"pending": PENDING, "held": ["samba"], "free_kib": 10**8, "audit": "",
                     "locked": 0, "busy": "", "tailscale": "Running", "drags": [], "apt_fails": False,
-                    "loses_container": False, "update_fails": 0, "curl_fails": 0} | cfg
+                    "loses_container": False, "stays_starting": False, "apt_hangs": False, "outage": 0,
+                    "update_fails": 0, "curl_fails": 0} | cfg
         (self.dir / "ntfy.env").write_text("export NTFY_SERVER='https://ntfy.invalid'\nNTFY_TOPIC=secret-topic\n")
         (self.dir / "backup.lock").write_text("")
         self.path = f"{self.dir / 'bin'}:{os.path.dirname(sys.executable)}:/usr/bin:/bin"
@@ -154,11 +177,13 @@ class Box:
         path = self.dir / "state/pending.json"
         data = json.loads(path.read_text())
         for name in names or data["seen"]:
-            data["seen"][name] = int(time.time()) - days * 86400
+            data["seen"][name]["since"] = int(time.time()) - days * 86400
         path.write_text(json.dumps(data))
 
-    def play(self, *flags, **extra):
+    def play(self, *flags, ssh=False, **extra):
         self.write()
+        (self.dir / "bin/ssh").write_text(SSH)
+        (self.dir / "bin/ssh").chmod(0o755)
         env = {"PATH": self.path, "LC_ALL": "C"}
         values = {"ansible_become": False, "core_env": env, "core_checkout": str(root),
                   "unit_dir": str(self.dir / "units"), "lock_dir": str(self.dir / "lock"),
@@ -167,6 +192,10 @@ class Box:
                   "apt_retries": 2, "apt_delay": 1, "verify_retries": 2, "verify_delay": 1} | extra
         inventory = {"all": {"hosts": {"core": {"ansible_connection": "local", "core_hostname": host_name,
                      "ansible_python_interpreter": "{{ ansible_playbook_python }}"}}}}
+        if ssh:
+            inventory["all"]["hosts"]["core"] |= {
+                "ansible_connection": "ssh", "ansible_ssh_executable": str(self.dir / "bin/ssh"),
+                "ansible_ssh_transfer_method": "piped", "ansible_python_interpreter": sys.executable}
         (self.dir / "inventory.json").write_text(json.dumps(inventory))
         done = subprocess.run(["ansible-playbook", "-i", str(self.dir / "inventory.json"),
                                str(root / "ansible/core.yml"), "-e", json.dumps(values), *flags],
@@ -208,6 +237,14 @@ data = json.loads((box.dir / "state/pending.json").read_text())
 data["paged"] -= 8 * 86400
 (box.dir / "state/pending.json").write_text(json.dumps(data))
 assert box.check().returncode == 0 and (box.dir / "page.txt").exists()
+# An upgrade restarts the clock; a newer candidate alone does not.
+box.age(20)
+box.cfg["pending"] = PENDING | {"jq": "jq/stable 1.9 amd64 [upgradable from: 1.8]",
+                                "samba": "samba/stable 4.24 amd64 [upgradable from: 4.22]"}
+(box.dir / "state.json").unlink(missing_ok=True)
+assert box.check().returncode == 0
+seen = json.loads((box.dir / "state/pending.json").read_text())["seen"]
+assert time.time() - seen["jq"]["since"] < 60 and time.time() - seen["samba"]["since"] > 19 * 86400, seen
 box.cfg["update_fails"] = 100
 assert box.check().returncode != 0
 
@@ -266,6 +303,31 @@ box = Box("drags", drags=["linux-image-amd64"])
 code, out = box.play()
 assert code != 0 and "would also change: linux-image-amd64" in out, out
 assert "systemd-run" not in box.changes() and box.state()["deploys"] == "active"
+
+# So does a new dependency that is not pending: kernel, firmware, DKMS, Docker.
+for new in ("linux-image-6.99.0-amd64", "firmware-new", "zfs-dkms", "containerd.io"):
+    box = Box("new-" + new, drags=[new])
+    code, out = box.play()
+    assert code != 0 and "would also change: " + new in out and "systemd-run" not in box.changes(), out
+
+# The link drops while apt is being polled: the play waits and finishes.
+box = Box("outage", outage=8)
+code, out = box.play(ssh=True)
+assert (box.dir / "down-until").exists() and code == 0, out
+assert box.state()["deploys"] == "active" and not (box.dir / "lock").exists()
+assert box.changes().count("systemd-run") == 2 and "Verify services, containers" in out, out
+
+# apt outlives the wait: deploys stay paused, the lock stays, no marks are touched.
+box = Box("hangs", apt_hangs=True)
+code, out = box.play()
+assert code != 0 and "apt is still running on Core" in out and "restore: jq" in out, out
+assert box.state()["deploys"] == "inactive" and (box.dir / "lock").exists()
+assert "apt-mark auto" not in box.changes() and "stop homelab-core-apt" not in box.changes()
+
+# A container still waiting for its health check is not a pass.
+box = Box("starting", stays_starting=True)
+code, out = box.play()
+assert code != 0 and "still starting: immich" in out, out
 
 # A failed upgrade, or a lost container, fails the run; deploys resume.
 box = Box("apt-fails", apt_fails=True)
