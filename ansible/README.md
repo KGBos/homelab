@@ -22,6 +22,7 @@ A failure, or a signal that cannot be read, stops the run before any change.
 | Check | Fails when |
 | --- | --- |
 | Lock | the lock directory exists |
+| uv | `uv --version` fails |
 | Disk | under 5 GiB free on `/` |
 | Reboot pending | a macOS update is staged for restart (`InstallAtLogout`) |
 | In use: input | keyboard or mouse input in the last 15 minutes |
@@ -36,7 +37,9 @@ remove it: `rmdir ~/.state/nexus-ansible.lock`.
    LaunchAgent from that commit's template, reloads, and checks that it runs
    from the installed path and writes a fresh `latest.json`. Before the first
    change it saves the plist, the old program link and the installed commit. A
-   failure restores them.
+   failure restores them. The LaunchAgent is written with mode 0600.
+   Every real run, changed or not, checks the watcher before and after
+   Homebrew; a hung watcher fails the run.
 2. Homebrew: `brew update`, then `brew upgrade --formula`. Old versions are not
    cleaned up, but there is no automatic Homebrew rollback. Acceptable means no
    `Error:` from `brew doctor` and nothing outdated except pinned formulae.

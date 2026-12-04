@@ -58,7 +58,7 @@
       change_needed: "{{ watcher_change }}"
       installed_commit: "{{ installed_commit or 'none' }}"
       wanted_commit: "{{ watcher_commit }}"
-      current_program: "{{ old_args[:3] | join(' ') }}"
+      current_program: "{{ old_args[:2] | join(' ') }}"
       wanted_program: "{{ watcher_bin }} -I -m"
   changed_when: watcher_change | bool
 
@@ -69,9 +69,18 @@
       ansible.builtin.stat:
         path: "{{ rollback_dir }}/saved.json"
       register: earlier
-    # A watcher that is not running is not worth saving over a good earlier state.
+    - name: Read the earlier saved state
+      ansible.builtin.slurp:
+        src: "{{ rollback_dir }}/saved.json"
+      register: earlier_raw
+      when: earlier.stat.exists
+    # Keep an earlier save when the watcher is not running, or when a run for this
+    # same commit already got past the install (it may have been killed).
     - name: Save the current state before the first change
-      when: job_command | length > 0 or not earlier.stat.exists
+      when: >-
+        not earlier.stat.exists or (job_command | length > 0 and not
+        (installed_commit == watcher_commit and
+        (earlier_raw.content | b64decode | from_json).target == watcher_commit))
       block:
         - name: Create the rollback directory
           ansible.builtin.file:
@@ -96,7 +105,9 @@
             dest: "{{ rollback_dir }}/saved.json"
             mode: "0600"
             content: >-
-              {{ {'program': old_args[0] ~ ' ', 'commit': installed_commit,
+              {{ {'expect': old_args[1] if old_args[1] is match('/') else old_args[0] ~ ' ',
+              'anywhere': old_args[1] is match('/'),
+              'target': watcher_commit, 'commit': installed_commit,
               'link': (links | last).stat.path if links else '',
               'link_target': (links | last).stat.lnk_target if links else ''} | to_json }}
           vars:
@@ -105,9 +116,6 @@
 
     - name: Install, render and reload, restoring on any failure
       block:
-        - name: Check uv before changing anything
-          ansible.builtin.command: "{{ uv_bin }} --version"
-          changed_when: false
         - name: Install the watcher from the pinned commit
           ansible.builtin.command: >-
             {{ uv_bin }} tool install --force --reinstall --managed-python --python {{ watcher_python }}
@@ -121,7 +129,7 @@
           ansible.builtin.copy:
             dest: "{{ plist }}"
             content: "{{ wanted_plist }}\n"
-            mode: preserve
+            mode: "0600"   # it holds the webhook URL
           diff: false
           no_log: true
         - name: Reload
@@ -136,3 +144,7 @@
         - name: Report the failed install
           ansible.builtin.fail:
             msg: the watcher change failed; the previous watcher was restored
+
+- name: Verify the watcher before touching Homebrew
+  ansible.builtin.include_tasks: verify-watcher.yml
+  when: not ansible_check_mode

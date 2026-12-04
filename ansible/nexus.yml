@@ -16,6 +16,9 @@
           ansible.builtin.import_tasks: tasks/watcher.yml
         - name: Homebrew
           ansible.builtin.import_tasks: tasks/brew.yml
+        - name: Verify the watcher after Homebrew
+          ansible.builtin.include_tasks: tasks/verify-watcher.yml
+          when: not ansible_check_mode
       always:
         - name: Release the lock
           ansible.builtin.file:

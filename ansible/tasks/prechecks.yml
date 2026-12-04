@@ -51,3 +51,8 @@
   ansible.builtin.assert:
     that: tm.stdout is search('Running = 0;')
     fail_msg: a Time Machine backup is running, or its status is unreadable
+
+- name: Pre-check, uv runs
+  ansible.builtin.command: "{{ uv_bin }} --version"
+  changed_when: false
+  check_mode: false

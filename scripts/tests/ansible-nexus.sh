@@ -29,6 +29,9 @@ box = pathlib.Path(__file__).resolve().parent.parent
 home, name, args = box / "home", pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 cfg = json.loads((box / "cfg.json").read_text())
 job = box / "job.json"
+def beat():
+    if job.exists() and not cfg["hung"] and not (cfg["broken"] and "uv/tools" in json.loads(job.read_text())[0]):
+        (home / ".state/storage-dropout-watch/latest.json").write_text("{}")
 def changed():
     with (box / "changes.log").open("a") as log:
         log.write(" ".join([name, *args]) + "\n")
@@ -53,6 +56,7 @@ elif name == "launchctl":
     if args[0] == "print":
         if not job.exists():
             sys.exit(113)
+        beat()
         print("\tstate = running\n\tpid = 42")
     elif args[0] == "bootout":
         changed(); job.unlink(missing_ok=True)
@@ -60,13 +64,17 @@ elif name == "launchctl":
         changed()
         argv = plistlib.loads(pathlib.Path(args[-1]).read_bytes())["ProgramArguments"]
         job.write_text(json.dumps(argv))
-        if not (cfg["broken"] and "uv/tools" in argv[0]):
-            (home / ".state/storage-dropout-watch/latest.json").write_text("{}")
+        beat()
 elif name == "ps":
-    print(" ".join(json.loads(job.read_text())) if job.exists() else "")
+    argv = json.loads(job.read_text()) if job.exists() else []
+    if argv[:1] == ["/legacy/python"]:
+        argv[0] = "/framework/Python"   # a framework Python re-executes itself
+    print(" ".join(argv))
 elif name == "uv":
     if args == ["--version"]:
-        print("uv 0")
+        sys.exit(cfg["no_uv"])
+    elif cfg["uv_fails"] and cfg["uv_fails"] in args[-1]:
+        changed(); sys.exit(1)
     else:
         changed()
         tool = home / ".local/share/uv/tools/storage-dropout-watch"
@@ -108,7 +116,8 @@ class Box:
         (self.dir / "job.json").write_text(json.dumps(args))
         (self.watch / "latest.json").write_text("{}")
         os.utime(self.watch / "latest.json", (0, 0))
-        self.cfg = {"free_kib": 10**8, "idle_ns": 10**13, "backup": 0, "broken": False}
+        self.cfg = {"free_kib": 10**8, "idle_ns": 10**13, "backup": 0, "broken": False,
+                    "hung": False, "no_uv": 0, "uv_fails": ""}
         self.index = self.dir / "index.plist"
         self.index.write_bytes(plistlib.dumps({"ProductPaths": {}}))
         variables = {"nexus_hostname": host_name, "nexus_home": str(self.home),
@@ -154,6 +163,7 @@ def blocked(name, arrange, message):
     assert code != 0 and message in out, (name, out)
     assert box.snapshot() == before and box.changes() == "", (name, box.changes())
 
+blocked("no-uv", lambda b: b.cfg.update(no_uv=1), "Pre-check, uv runs")
 blocked("lock", lambda b: (b.home / ".state/nexus-ansible.lock").mkdir(), "a run is in progress")
 blocked("disk", lambda b: b.cfg.update(free_kib=1024), "GiB free")
 blocked("staged", lambda b: b.index.write_bytes(plistlib.dumps({"InstallAtLogout": ["x"]})),
@@ -176,6 +186,20 @@ code, out = box.play()
 assert code == 0 and '"change_needed": false' in out, out
 assert "uv " not in box.changes() and "launchctl" not in box.changes(), box.changes()
 assert (box.watch / "ansible-rollback/saved.json").read_text() == saved
+assert box.plist.stat().st_mode & 0o777 == 0o600
+# An unchanged run still fails on a watcher that stopped writing.
+box.cfg["hung"] = True
+os.utime(box.watch / "latest.json", (0, 0))
+(box.dir / "changes.log").unlink(missing_ok=True)
+code, out = box.play()
+assert code != 0 and '"change_needed": false' in out and box.changes() == "", out
+box.cfg["hung"] = False
+# A rerun after a killed run (new plist, old process) keeps the original save.
+(box.dir / "job.json").write_text(json.dumps(plistlib.loads(box.legacy)["ProgramArguments"]))
+code, out = box.play()
+assert code == 0, out
+assert (box.watch / "ansible-rollback/saved.json").read_text() == saved
+assert (box.watch / f"ansible-rollback/{LABEL}.plist").read_bytes() == box.legacy
 box.link.unlink()
 code, out = box.play("nexus-rollback.yml")
 assert code == 0, out
@@ -190,5 +214,18 @@ assert code != 0 and "the previous watcher was restored" in out, out
 assert box.plist.read_bytes() == box.legacy
 assert json.loads((box.dir / "job.json").read_text())[0] == "/legacy/python"
 assert "brew" not in box.changes() and not (box.home / ".state/nexus-ansible.lock").exists()
+
+# A reinstall that fails does not stop the files and job from being restored.
+box = Box("reinstall")
+code, out = box.play()
+assert code == 0, out
+good = box.plist.read_bytes()
+info = next(box.home.rglob("direct_url.json"))
+info.write_text(json.dumps({"vcs_info": {"commit_id": "1" * 40}}))
+box.cfg.update(broken=True, uv_fails="1" * 40)
+(box.dir / "changes.log").unlink()
+code, out = box.play()
+assert code != 0 and "reinstalling" in out, out
+assert box.plist.read_bytes() == good and box.changes().count("launchctl bootstrap") == 2, box.changes()
 print("ansible nexus trial tests passed")
 PY
