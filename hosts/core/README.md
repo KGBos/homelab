@@ -15,11 +15,36 @@ keys, SSH keys, Docker credentials, or application secrets.
 - `tailscale/services.tsv` records named private HTTPS services.
 - `packages.txt` records required host capabilities; vendor-repository package
   names are documented rather than blindly passed to apt.
-- Debian security updates come from `unattended-upgrades`, which Core keeps.
-  Host updates are moving to Ansible
-  ([#59](https://github.com/KGBos/homelab/issues/59), a Nexus trial so far).
-  Until Ansible covers Core, its non-security apt and Tailscale updates are
-  manual, and nothing alerts when they fall behind.
+- `apt/52homelab-unattended-upgrades` has `unattended-upgrades` install Debian
+  and Tailscale updates; see [Updates](#updates).
+
+## Updates
+
+`unattended-upgrades` installs Debian (security and regular) and Tailscale
+updates daily and never reboots. Docker and MX repository packages are not
+included and nothing alerts about them. Nothing alerts either when an update
+fails or is kept back; check `/var/log/unattended-upgrades/`.
+
+Kernels, DKMS modules, GRUB and `mdadm` are skipped (the blacklist under
+[Base OS](#base-os)) and nothing says they are pending, so automatic runs will
+seldom or never raise a reboot notice.
+
+When `/run/reboot-required` appears, `homelab-reboot-required.path` sends one
+ntfy notice per boot through the existing pager.
+
+Install once, from `/srv/homelab/infra` (merging alone changes nothing here):
+
+```bash
+sudo install -m 0644 hosts/core/apt/52homelab-unattended-upgrades /etc/apt/apt.conf.d/
+d=homelab-backup-onfailure@homelab-reboot-required.service.d
+sudo install -D -m 0644 "hosts/core/systemd/$d/once.conf" "/etc/systemd/system/$d/once.conf"
+sudo install -m 0644 hosts/core/systemd/homelab-reboot-required.path /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now homelab-reboot-required.path
+```
+
+Check before relying on it: `apt-config dump | grep -E 'Origins-Pattern|Automatic-Reboot|Periodic'`
+and `sudo unattended-upgrade --dry-run --debug`.
 
 ## Base OS
 
