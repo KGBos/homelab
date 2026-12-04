@@ -15,8 +15,11 @@ keys, SSH keys, Docker credentials, or application secrets.
 - `tailscale/services.tsv` records named private HTTPS services.
 - `packages.txt` records required host capabilities; vendor-repository package
   names are documented rather than blindly passed to apt.
-- Host packages are patched by Debian `unattended-upgrades`; there is no
-  repository-side maintenance controller.
+- Debian security updates come from `unattended-upgrades`, which Core keeps.
+  Host updates are moving to Ansible
+  ([#59](https://github.com/KGBos/homelab/issues/59), a Nexus trial so far).
+  Until Ansible covers Core, its non-security apt and Tailscale updates are
+  manual, and nothing alerts when they fall behind.
 
 ## Base OS
 
