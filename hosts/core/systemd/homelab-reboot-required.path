@@ -1,0 +1,9 @@
+[Unit]
+Description=Page ntfy when Core needs a reboot
+
+[Path]
+PathExists=/run/reboot-required
+Unit=homelab-backup-onfailure@homelab-reboot-required.service
+
+[Install]
+WantedBy=paths.target

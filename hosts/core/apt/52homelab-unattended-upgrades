@@ -1,0 +1,14 @@
+// Core installs all Debian and Tailscale updates with unattended-upgrades.
+// Install as /etc/apt/apt.conf.d/52homelab-unattended-upgrades; these entries
+// add to the stock list in 50unattended-upgrades. The codename is literal
+// because Core runs MX Linux; change it when Core moves to a new Debian release.
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Debian,codename=trixie,label=Debian";
+        "origin=Debian,codename=trixie-updates,label=Debian";
+        "origin=Debian,codename=trixie-security,label=Debian-Security";
+        "origin=Tailscale,codename=trixie,label=Tailscale";
+};
+// The owner reboots; hosts/core/systemd/homelab-reboot-required.path says when.
+Unattended-Upgrade::Automatic-Reboot "false";
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
