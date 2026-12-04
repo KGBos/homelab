@@ -23,8 +23,9 @@ So merging is deploying. To deploy without waiting for the next tick, see
 To pause deploys during risky host work, run
 `sudo systemctl stop homelab-git-pull.timer` and start it again afterwards.
 
-Debian and Tailscale updates on Core are installed by `unattended-upgrades`
-([`hosts/core/README.md`](hosts/core/README.md#updates)). The earlier custom
+`unattended-upgrades` on Core covers Debian and Tailscale updates once the
+one-time install in [`hosts/core/README.md`](hosts/core/README.md#updates) has
+been run. The earlier custom
 host-maintenance code was removed
 ([#61](https://github.com/KGBos/homelab/issues/61)) and remains in Git history.
 

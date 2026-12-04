@@ -25,6 +25,10 @@ updates daily and never reboots. Docker and MX repository packages are not
 included and nothing alerts about them. Nothing alerts either when an update
 fails or is kept back; check `/var/log/unattended-upgrades/`.
 
+Kernels, DKMS modules, GRUB and `mdadm` are skipped (the blacklist under
+[Base OS](#base-os)) and nothing says they are pending, so automatic runs will
+seldom or never raise a reboot notice.
+
 When `/run/reboot-required` appears, `homelab-reboot-required.path` sends one
 ntfy notice per boot through the existing pager.
 
