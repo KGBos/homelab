@@ -1,0 +1,150 @@
+- name: Find the installed commit
+  ansible.builtin.find:
+    paths: "{{ tool_dir }}/lib"
+    patterns: direct_url.json
+    recurse: true
+  register: provenance
+- name: Read the installed commit
+  ansible.builtin.slurp:
+    src: "{{ provenance.files[0].path }}"
+  register: direct_url
+  when: provenance.matched == 1
+- name: Remember the installed commit
+  ansible.builtin.set_fact:
+    installed_commit: "{{ (direct_url.content | b64decode | from_json).vcs_info.commit_id if provenance.matched == 1 else '' }}"
+
+# The webhook URL is a secret: it is read from the current plist and never shown.
+- name: Read the current program arguments
+  ansible.builtin.command: "{{ plutil_bin }} -extract ProgramArguments json -o - {{ plist }}"
+  register: args_raw
+  changed_when: false
+  check_mode: false
+  no_log: true
+- name: Take the arguments and the webhook URL
+  ansible.builtin.set_fact:
+    old_args: "{{ args_raw.stdout | from_json }}"
+    webhook_url: "{{ (args_raw.stdout | from_json)[(args_raw.stdout | from_json).index('--webhook-url') + 1] }}"
+  no_log: true
+- name: Read the plist template at the pinned commit
+  ansible.builtin.command: >-
+    git -C {{ playbook_dir }}/.. show {{ watcher_commit }}:hosts/nexus/{{ label }}.plist.template
+  register: template
+  delegate_to: localhost
+  changed_when: false
+  check_mode: false
+- name: Render the LaunchAgent
+  ansible.builtin.set_fact:
+    wanted_plist: >-
+      {{ template.stdout | replace('__HOME__', nexus_home) | replace('__OPENBOT_WEBHOOK_URL__',
+      webhook_url | replace('&', '&amp;') | replace('<', '&lt;') | replace('>', '&gt;')) }}
+  no_log: true
+- name: Read the current LaunchAgent
+  ansible.builtin.slurp:
+    src: "{{ plist }}"
+  register: plist_now
+  no_log: true
+- name: See what is running
+  ansible.builtin.include_tasks: job.yml
+- name: Decide whether the watcher needs a change
+  ansible.builtin.set_fact:
+    watcher_change: >-
+      {{ installed_commit != watcher_commit
+      or (plist_now.content | b64decode | trim) != (wanted_plist | trim)
+      or not job_command.startswith(watcher_bin ~ ' ') }}
+  no_log: true
+- name: Show the planned watcher change
+  ansible.builtin.debug:
+    msg:
+      change_needed: "{{ watcher_change }}"
+      installed_commit: "{{ installed_commit or 'none' }}"
+      wanted_commit: "{{ watcher_commit }}"
+      current_program: "{{ old_args[:2] | join(' ') }}"
+      wanted_program: "{{ watcher_bin }} -I -m"
+  changed_when: watcher_change | bool
+
+- name: Change the watcher
+  when: watcher_change | bool and not ansible_check_mode
+  block:
+    - name: Look for an earlier saved state
+      ansible.builtin.stat:
+        path: "{{ rollback_dir }}/saved.json"
+      register: earlier
+    - name: Read the earlier saved state
+      ansible.builtin.slurp:
+        src: "{{ rollback_dir }}/saved.json"
+      register: earlier_raw
+      when: earlier.stat.exists
+    # Keep an earlier save when the watcher is not running, or when a run for this
+    # same commit already got past the install (it may have been killed).
+    - name: Save the current state before the first change
+      when: >-
+        not earlier.stat.exists or (job_command | length > 0 and not
+        (installed_commit == watcher_commit and
+        (earlier_raw.content | b64decode | from_json).target == watcher_commit))
+      block:
+        - name: Create the rollback directory
+          ansible.builtin.file:
+            path: "{{ rollback_dir }}"
+            state: directory
+            mode: "0700"
+        - name: Save the current LaunchAgent
+          ansible.builtin.copy:
+            src: "{{ plist }}"
+            dest: "{{ rollback_dir }}/{{ label }}.plist"
+            remote_src: true
+            mode: "0600"
+          diff: false
+        - name: Find the old program link
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          register: programs
+          loop: "{{ old_args[1:2] | select('match', '/') | list }}"  # the script, if the plist runs one
+          no_log: true
+        - name: Record the old program, link and commit
+          ansible.builtin.copy:
+            dest: "{{ rollback_dir }}/saved.json"
+            mode: "0600"
+            content: >-
+              {{ {'expect': old_args[1] if old_args[1] is match('/') else old_args[0] ~ ' ',
+              'anywhere': old_args[1] is match('/'),
+              'target': watcher_commit, 'commit': installed_commit,
+              'link': (links | last).stat.path if links else '',
+              'link_target': (links | last).stat.lnk_target if links else ''} | to_json }}
+          vars:
+            links: "{{ programs.results | selectattr('stat.islnk', 'defined') | selectattr('stat.islnk') | list }}"
+          no_log: true
+
+    - name: Install, render and reload, restoring on any failure
+      block:
+        - name: Install the watcher from the pinned commit
+          ansible.builtin.command: >-
+            {{ uv_bin }} tool install --force --reinstall --managed-python --python {{ watcher_python }}
+            git+https://github.com/KGBos/homelab@{{ watcher_commit }}#subdirectory=hosts/nexus/storage-dropout-watch
+        - name: Create the log directory
+          ansible.builtin.file:
+            path: "{{ nexus_home }}/Library/Logs/storage-dropout-watch"
+            state: directory
+            mode: "0755"
+        - name: Write the LaunchAgent
+          ansible.builtin.copy:
+            dest: "{{ plist }}"
+            content: "{{ wanted_plist }}\n"
+            mode: "0600"   # it holds the webhook URL
+          diff: false
+          no_log: true
+        - name: Reload
+          ansible.builtin.include_tasks: reload.yml
+        - name: Verify the new watcher
+          ansible.builtin.include_tasks: fresh.yml
+          vars:
+            expect: "{{ watcher_bin }} "
+      rescue:
+        - name: Restore the previous watcher
+          ansible.builtin.include_tasks: restore.yml
+        - name: Report the failed install
+          ansible.builtin.fail:
+            msg: the watcher change failed; the previous watcher was restored
+
+- name: Verify the watcher before touching Homebrew
+  ansible.builtin.include_tasks: verify-watcher.yml
+  when: not ansible_check_mode

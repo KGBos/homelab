@@ -1,0 +1,52 @@
+# Put back what was saved before the last watcher change, then reload.
+- name: Look for a saved state
+  ansible.builtin.stat:
+    path: "{{ rollback_dir }}/saved.json"
+  register: saved_file
+- name: Refuse without a saved state
+  ansible.builtin.assert:
+    that: saved_file.stat.exists
+    fail_msg: nothing was saved, so there is nothing to roll back to
+- name: Read the saved state
+  ansible.builtin.slurp:
+    src: "{{ rollback_dir }}/saved.json"
+  register: saved_raw
+- name: Parse the saved state
+  ansible.builtin.set_fact:
+    saved: "{{ saved_raw.content | b64decode | from_json }}"
+- name: Reinstall the previously installed commit
+  ansible.builtin.command: >-
+    {{ uv_bin }} tool install --force --reinstall --managed-python --python {{ watcher_python }}
+    git+https://github.com/KGBos/homelab@{{ saved.commit }}#subdirectory=hosts/nexus/storage-dropout-watch
+  when: saved.commit | length > 0
+  register: reinstall
+  failed_when: false   # restore the files anyway; reported below
+- name: Restore the old program link
+  ansible.builtin.file:
+    src: "{{ saved.link_target }}"
+    dest: "{{ saved.link }}"
+    state: link
+    follow: false
+  when: saved.link_target | length > 0
+- name: Restore the saved LaunchAgent
+  ansible.builtin.copy:
+    src: "{{ rollback_dir }}/{{ label }}.plist"
+    dest: "{{ plist }}"
+    remote_src: true
+    mode: "0600"
+  diff: false
+- name: Reload
+  ansible.builtin.include_tasks: reload.yml
+  when: not ansible_check_mode
+- name: Check that the previous commit was reinstalled
+  ansible.builtin.assert:
+    that: reinstall.rc | default(0) == 0
+    fail_msg: >-
+      the LaunchAgent and link were restored and reloaded, but reinstalling
+      {{ saved.commit }} failed; run the rollback again once uv can fetch it
+- name: Verify the restored watcher
+  ansible.builtin.include_tasks: fresh.yml
+  vars:
+    expect: "{{ saved.expect }}"
+    expect_anywhere: "{{ saved.anywhere }}"
+  when: not ansible_check_mode

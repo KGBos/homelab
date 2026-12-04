@@ -1,0 +1,30 @@
+# Nexus maintenance trial: storage watcher install, then Homebrew formulae.
+- name: Maintain Nexus
+  hosts: nexus
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Guard
+      ansible.builtin.import_tasks: tasks/guard.yml
+    - name: Pre-checks
+      ansible.builtin.import_tasks: tasks/prechecks.yml
+    - name: Take the lock
+      ansible.builtin.command: mkdir {{ lock_dir }}
+    - name: Work under the lock
+      block:
+        - name: Storage watcher
+          ansible.builtin.import_tasks: tasks/watcher.yml
+        - name: Homebrew, then the watcher again even if Homebrew failed
+          block:
+            - name: Homebrew
+              ansible.builtin.import_tasks: tasks/brew.yml
+          always:
+            - name: Verify the watcher after Homebrew
+              ansible.builtin.include_tasks: tasks/verify-watcher.yml
+              when: not ansible_check_mode
+      always:
+        - name: Release the lock
+          ansible.builtin.file:
+            path: "{{ lock_dir }}"
+            state: absent
+          when: not ansible_check_mode

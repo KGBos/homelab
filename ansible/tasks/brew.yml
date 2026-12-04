@@ -1,0 +1,51 @@
+# Formulae only. Upgrades are not rolled back; old versions stay on disk.
+- name: Refresh Homebrew metadata
+  ansible.builtin.command: "{{ brew_bin }} update"
+  environment: "{{ brew_env }}"
+- name: List outdated formulae
+  ansible.builtin.command: "{{ brew_bin }} outdated --formula --verbose"
+  environment: "{{ brew_env }}"
+  register: outdated
+  changed_when: false
+  check_mode: false
+- name: Show what would be upgraded
+  ansible.builtin.debug:
+    msg: "{{ outdated.stdout_lines or ['nothing outdated'] }}"
+  changed_when: outdated.stdout | length > 0
+- name: Upgrade formulae
+  ansible.builtin.command: "{{ brew_bin }} upgrade --formula"
+  environment: "{{ brew_env }}"
+  when: outdated.stdout | length > 0
+
+# Acceptable: no `Error:` from doctor (warnings are listed), and nothing left
+# outdated except pinned formulae. Check mode only reports.
+- name: Run brew doctor
+  ansible.builtin.command: "{{ brew_bin }} doctor"
+  environment: "{{ brew_env }}"
+  register: doctor
+  changed_when: false
+  failed_when: false
+  check_mode: false
+- name: List what is still outdated
+  ansible.builtin.command: "{{ brew_bin }} outdated --formula --quiet"
+  environment: "{{ brew_env }}"
+  register: remaining
+  changed_when: false
+  check_mode: false
+- name: List pinned formulae
+  ansible.builtin.command: "{{ brew_bin }} list --pinned"
+  environment: "{{ brew_env }}"
+  register: pinned
+  changed_when: false
+  check_mode: false
+- name: Show brew doctor warnings
+  ansible.builtin.debug:
+    msg: "{{ (doctor.stdout ~ '\n' ~ doctor.stderr).splitlines() | select('match', 'Warning:|Error:') | list }}"
+- name: Verify Homebrew
+  ansible.builtin.assert:
+    that:
+      - doctor.rc in [0, 1]
+      - (doctor.stdout ~ '\n' ~ doctor.stderr) is not search('(?m)^Error:')
+      - remaining.stdout_lines | difference(pinned.stdout_lines) | length == 0
+    fail_msg: brew doctor reported an error, or formulae are still outdated
+  when: not ansible_check_mode

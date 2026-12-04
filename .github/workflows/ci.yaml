@@ -19,5 +19,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq age sqlite3 python3-yaml rsync
+          pipx install uv==0.13.7
+          uv tool install --python 3.13 ansible-core==2.22.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run test suite
         run: bash scripts/test

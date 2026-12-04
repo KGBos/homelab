@@ -1,0 +1,23 @@
+# Both playbooks: right machine, and no other run in progress.
+- name: Read this machine's name
+  ansible.builtin.command: hostname -s
+  register: this_host
+  changed_when: false
+  check_mode: false
+- name: Refuse to run on any other machine
+  ansible.builtin.assert:
+    that: this_host.stdout == nexus_hostname
+    fail_msg: this is not the machine named in the inventory
+- name: Look for a lock
+  ansible.builtin.stat:
+    path: "{{ lock_dir }}"
+  register: lock
+- name: Pre-check, no run already in progress
+  ansible.builtin.assert:
+    that: not lock.stat.exists
+    fail_msg: "{{ lock_dir }} exists: a run is in progress, or a killed run left it (see ansible/README.md)"
+- name: Read the user ID
+  ansible.builtin.command: id -u
+  register: uid
+  changed_when: false
+  check_mode: false

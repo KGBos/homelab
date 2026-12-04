@@ -1,0 +1,9 @@
+# Every real run: the installed watcher runs and writes latest.json now.
+- name: Note the verification time
+  ansible.builtin.command: date +%s
+  register: started
+  changed_when: false
+- name: Verify the installed watcher
+  ansible.builtin.include_tasks: fresh.yml
+  vars:
+    expect: "{{ watcher_bin }} "
