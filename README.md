@@ -23,6 +23,11 @@ So merging is deploying. To deploy without waiting for the next tick, see
 To pause deploys during risky host work, run
 `sudo systemctl stop homelab-git-pull.timer` and start it again afterwards.
 
+Host updates are moving to Ansible
+([#59](https://github.com/KGBos/homelab/issues/59)); Core keeps Debian's
+`unattended-upgrades`. The earlier custom host-maintenance code was removed
+([#61](https://github.com/KGBos/homelab/issues/61)) and remains in Git history.
+
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
 not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 

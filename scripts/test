@@ -15,7 +15,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 SUITES=(
-  core-role-access
   core-local
   core-apps
   deploy-fail-closed
