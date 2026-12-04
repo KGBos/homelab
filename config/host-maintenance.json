@@ -297,6 +297,7 @@
       "eligibility_gates": [
         "maintenance-lock",
         "disk-space",
+        "pending-reboot-conflict",
         "maintenance-denied-marker",
         "active-interactive-session"
       ],
@@ -312,6 +313,29 @@
           "approved_sources": [
             "homebrew/core",
             "homebrew/cask"
+          ]
+        },
+        {
+          "id": "storage-dropout-watch",
+          "class": "package-managed-app",
+          "owner": "steward",
+          "adapter": "storage-dropout-watch",
+          "execution_context": "leon",
+          "apply": "explicit-approval",
+          "rollback": "automatic",
+          "source": "https://github.com/KGBos/homelab",
+          "path": "hosts/nexus/storage-dropout-watch",
+          "plist_template": "hosts/nexus/com.leon.storage-dropout-watch.plist.template",
+          "launch_agent": "com.leon.storage-dropout-watch",
+          "python": {
+            "version": "3.13.18"
+          },
+          "constraints": [
+            "commit-on-origin-master",
+            "approval-per-run",
+            "uv-managed-python",
+            "keep-pre-install-plist",
+            "restore-previous-on-failure"
           ]
         },
         {

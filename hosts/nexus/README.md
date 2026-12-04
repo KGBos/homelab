@@ -17,6 +17,10 @@ git checkout.
 | Webhook secret | `webhook.secret` in the state directory (mode `0600`, untracked) |
 | launchd logs | `~/Library/Logs/storage-dropout-watch/` (keep on the internal disk) |
 
+Install, upgrade and rollback on Nexus go through the host-maintenance contract:
+use the [storage watcher adapter](maintenance/README.md#storage-watcher-adapter).
+The commands below describe what it does and are the manual recovery reference.
+
 ### Install
 
 On Nexus, with `C` set to the full SHA of a commit on `master`:

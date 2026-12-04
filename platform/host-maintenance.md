@@ -22,13 +22,19 @@ therefore re-baselines it once. Runs recorded under an older revision are not
 resumable or authorizable (the controller fails closed) and require a fresh
 check and plan.
 
-Stage 2 (not in this move) brings the non-Core executors and the shell suites
-with them: `workers/windows-maintenance/`, `hosts/nexus/maintenance/`,
-`hosts/liteflix-server/maintenance/` and `scripts/tests/host-maintenance-*`
-remain in `KGBos/homelab-infra` until then. Paths in the policy that name those
-files are provenance for those executors, not inputs read by the Core
-controller; a non-Core plan or apply must not be authorized from this checkout
-before stage 2.
+### Stage 2
+
+Nexus has moved: its executor is in
+[`hosts/nexus/maintenance/`](../hosts/nexus/maintenance/README.md) with the
+Nexus, controller, verify and notify suites in `scripts/tests/`. A Nexus plan and apply may be authorized from this repository.
+
+The rest of Stage 2 has not moved. `workers/windows-maintenance/`,
+`hosts/liteflix-server/maintenance/` and the cross-platform
+`host-maintenance-contract.sh` suite remain in `KGBos/homelab-infra`. Paths in
+the policy that name those files are provenance for those executors, not inputs
+read by the Core controller. A Windows (Mainframe, Colossus) or liteflix-server plan or apply must not be
+authorized from this repository. This is an operator rule: the Core controller
+does not refuse those hosts by itself.
 
 The protocol is:
 
@@ -96,8 +102,8 @@ deployment, resolve the policy revision independently from the deployed
 exact match, discard old evidence, and create a fresh check and plan. The
 Steward seat owns its daily maintenance routine, which still names the archived
 `homelab-infra` policy; its separate correction must be verified before using
-that routine for Core authorization. Non-Core executors remain subject to the
-stage 2 limitation above.
+that routine for Core authorization. Windows and liteflix-server executors
+remain subject to the Stage 2 limitation above.
 
 - Core owns policy, freshness evaluation, orchestration, rollout waves, and
   collected maintenance evidence.
@@ -270,6 +276,24 @@ Replay rules:
 
 One maintenance lock exists per host. Partial failure is explicit; later phases
 must not erase evidence from earlier phases.
+
+## Nexus storage watcher
+
+`storage-dropout-watch` is the installed copy of the watcher plus its
+LaunchAgent. Steward (the agent seat that runs host maintenance) owns it. Its
+only adapter is
+[`storage-watch-adapter.py`](../hosts/nexus/maintenance/storage-watch-adapter.py),
+which applies the install steps in the
+[Nexus host README](../hosts/nexus/README.md). Each run needs its own explicit
+approval: the reviewed plan digest and a consumed Core authorization. The plan
+installs only the last watcher commit in the checkout, which must be on
+`origin/master`. All Nexus gates apply. A failed install or watcher check
+restores the LaunchAgent in use before the run and the previously installed
+commit, then reloads; `.pre-install` keeps the LaunchAgent from before the first
+install and is never overwritten.
+
+On macOS the `pending-reboot-conflict` gate means an update staged for restart
+(`InstallAtLogout` in `/Library/Updates/index.plist`). An unreadable file defers.
 
 ## Policy and eligibility
 
