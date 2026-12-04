@@ -27,14 +27,15 @@ uv tool install --force --reinstall --managed-python --python 3.13.18 \
   "git+https://github.com/KGBos/homelab@$C#subdirectory=hosts/nexus/storage-dropout-watch"
 ```
 
-Then render and load the LaunchAgent. This keeps a copy of the current plist and
-takes the webhook URL from it without printing it:
+Then render and load the LaunchAgent. The first run saves the plist in use
+before it as `.pre-install`; later runs never overwrite that copy. The webhook
+URL is taken from the current plist without printing it:
 
 ```bash
 L=com.leon.storage-dropout-watch
 P=~/Library/LaunchAgents/$L.plist
-cp -p "$P" "$P.previous"
-URL=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' "$P.previous" | awk 'f{print $1; exit} $1=="--webhook-url"{f=1}')
+[ -e "$P.pre-install" ] || cp -p "$P" "$P.pre-install"
+URL=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' "$P" | awk 'f{print $1; exit} $1=="--webhook-url"{f=1}')
 T=$(mktemp)
 curl -fsSL "https://raw.githubusercontent.com/KGBos/homelab/$C/hosts/nexus/$L.plist.template" -o "$T" \
   && [ -n "$URL" ] \
@@ -72,17 +73,17 @@ If the plist template changed, run the render-and-load block instead.
 
 To an earlier installed commit: run the upgrade with that commit.
 
-To the LaunchAgent saved before the last render:
+To the LaunchAgent saved before the first install:
 
 ```bash
 L=com.leon.storage-dropout-watch
 P=~/Library/LaunchAgents/$L.plist
-cp -p "$P.previous" "$P"
+cp -p "$P.pre-install" "$P"
 launchctl bootout "gui/$(id -u)/$L"; sleep 2; launchctl bootstrap "gui/$(id -u)" "$P"
 ```
 
-After the first install, that saved plist runs the program Nexus used before, so
-leave that program in place until the installed copy is accepted.
+That saved plist runs the program Nexus used before, so leave that program in
+place until the installed copy is accepted.
 
 ### Logs
 

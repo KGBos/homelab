@@ -594,12 +594,16 @@ def compress_closed_logs(archive: Path) -> None:
     for closed in sorted(archive.glob("events-*.jsonl")):
         target = closed.with_name(closed.name + ".gz")
         partial = closed.with_name(closed.name + ".gz.tmp")
-        with closed.open("rb") as source, partial.open("wb") as raw:
-            with gzip.GzipFile(filename=closed.name, mode="wb", fileobj=raw) as packed:
-                shutil.copyfileobj(source, packed)
-            raw.flush()
-            os.fsync(raw.fileno())
-        os.replace(partial, target)
+        try:
+            with closed.open("rb") as source, partial.open("wb") as raw:
+                with gzip.GzipFile(filename=closed.name, mode="wb", fileobj=raw) as packed:
+                    shutil.copyfileobj(source, packed)
+                raw.flush()
+                os.fsync(raw.fileno())
+            os.replace(partial, target)
+        except OSError:
+            partial.unlink(missing_ok=True)  # give the space back on a full disk
+            raise
         closed.unlink()
 
 
