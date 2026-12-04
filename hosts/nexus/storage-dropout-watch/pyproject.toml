@@ -1,6 +1,6 @@
 [build-system]
-requires = ["uv_build==0.13.7"]
-build-backend = "uv_build"
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
 
 [project]
 name = "storage-dropout-watch"
@@ -12,5 +12,5 @@ dependencies = []
 [project.scripts]
 storage-dropout-watch = "storage_dropout_watch:cli"
 
-[tool.uv.build-backend]
-module-root = ""
+[tool.hatch.build.targets.wheel]
+only-include = ["storage_dropout_watch.py"]
