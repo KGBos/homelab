@@ -31,6 +31,7 @@ not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 | `config/` | App rosters: managed, auto-deploy, stateful, retired; dashboard/monitor intent; Kopia vault sources |
 | `hosts/core/` | Firewall, Samba, Docker, apt sources, Tailscale services, systemd units |
 | `hosts/nexus/kopia-server-start` | Starts the Kopia repository server on Nexus |
+| `hosts/nexus/storage-dropout-watch/` | External-storage watcher on Nexus; see [`hosts/nexus/README.md`](hosts/nexus/README.md) |
 | `backups/` | Backup and restore payloads, restore runbooks and drill records |
 | `scripts/` | `deploy`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
 

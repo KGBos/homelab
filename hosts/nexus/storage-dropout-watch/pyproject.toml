@@ -1,0 +1,16 @@
+[build-system]
+requires = ["uv_build==0.13.7"]
+build-backend = "uv_build"
+
+[project]
+name = "storage-dropout-watch"
+version = "0.1.0"
+description = "Watch macOS external storage for transient disconnects"
+requires-python = "==3.13.*"
+dependencies = []
+
+[project.scripts]
+storage-dropout-watch = "storage_dropout_watch:cli"
+
+[tool.uv.build-backend]
+module-root = ""
