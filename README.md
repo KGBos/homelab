@@ -9,6 +9,9 @@ straight from it.
 1. Open a pull request. CI runs `bash scripts/test` on GitHub-hosted runners.
 2. Merge to `master`. `.github/workflows/auto-merge.yaml` turns on auto-merge
    for every non-draft PR, so it squash-merges once approved with `test` green.
+   Paths listed in `.github/CODEOWNERS` (hosts, deploy scripts, config,
+   backups, workflows) also need the owner's approval, enforced by the
+   "Require review from Code Owners" rule on `master`.
 3. Core's `homelab-git-pull.timer` checks `origin/master` every 5 minutes,
    fast-forwards the checkout and runs `scripts/reconcile`, which deploys the
    apps listed in `config/auto-deploy-apps.txt` whose inputs changed. It sends
