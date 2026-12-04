@@ -1,0 +1,8 @@
+# Placeholder values only. The real inventory lives in a private repository.
+all:
+  hosts:
+    nexus:
+      ansible_connection: local
+      ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      nexus_hostname: example-mac      # output of `hostname -s`
+      nexus_home: /Users/example       # home of the user who runs Homebrew

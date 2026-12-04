@@ -1,0 +1,27 @@
+# The watcher commit to install: a full SHA on master. Change it by pull request.
+watcher_commit: 6744b344657d736bb4ac5b6b3a3fb8af1b4890a4
+watcher_python: "3.13.18"
+
+min_free_gib: 5
+min_idle_seconds: 900
+update_index: /Library/Updates/index.plist
+
+brew_bin: /opt/homebrew/bin/brew
+uv_bin: /opt/homebrew/bin/uv
+plutil_bin: /usr/bin/plutil
+ioreg_bin: /usr/sbin/ioreg
+tmutil_bin: /usr/bin/tmutil
+launchctl_bin: /bin/launchctl
+ps_bin: /bin/ps
+df_bin: /bin/df
+
+label: com.leon.storage-dropout-watch
+plist: "{{ nexus_home }}/Library/LaunchAgents/{{ label }}.plist"
+tool_dir: "{{ nexus_home }}/.local/share/uv/tools/storage-dropout-watch"
+watcher_bin: "{{ tool_dir }}/bin/python"
+watch_state: "{{ nexus_home }}/.state/storage-dropout-watch"
+rollback_dir: "{{ watch_state }}/ansible-rollback"
+lock_dir: "{{ nexus_home }}/.state/nexus-ansible.lock"
+brew_env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"   # keep old versions on disk

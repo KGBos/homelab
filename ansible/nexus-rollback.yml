@@ -1,0 +1,21 @@
+# Restore the watcher saved before the last change. No disk or in-use pre-checks:
+# a broken watcher must be recoverable at any time.
+- name: Roll back the Nexus storage watcher
+  hosts: nexus
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Guard
+      ansible.builtin.import_tasks: tasks/guard.yml
+    - name: Take the lock
+      ansible.builtin.command: mkdir {{ lock_dir }}
+    - name: Work under the lock
+      block:
+        - name: Restore
+          ansible.builtin.include_tasks: tasks/restore.yml
+      always:
+        - name: Release the lock
+          ansible.builtin.file:
+            path: "{{ lock_dir }}"
+            state: absent
+          when: not ansible_check_mode

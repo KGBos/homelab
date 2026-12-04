@@ -1,0 +1,53 @@
+# Read-only. Any failure, including an unreadable signal, ends the play before a change.
+- name: Read free disk space
+  ansible.builtin.command: "{{ df_bin }} -Pk /"
+  register: df
+  changed_when: false
+  check_mode: false
+- name: Pre-check, enough free disk
+  ansible.builtin.assert:
+    that: (df.stdout_lines[-1].split()[3] | int) >= (min_free_gib | int) * 1048576
+    fail_msg: "less than {{ min_free_gib }} GiB free on /"
+
+- name: Look for the macOS update index
+  ansible.builtin.stat:
+    path: "{{ update_index }}"
+  register: index
+- name: Check that the update index is readable
+  ansible.builtin.command: "{{ plutil_bin }} -lint {{ update_index }}"
+  changed_when: false
+  check_mode: false
+  when: index.stat.exists
+- name: Read updates staged for restart
+  ansible.builtin.command: "{{ plutil_bin }} -extract InstallAtLogout raw -o - {{ update_index }}"
+  register: staged
+  changed_when: false
+  failed_when: staged.rc != 0 and 'No value at that key path' not in (staged.stdout + staged.stderr)
+  check_mode: false
+  when: index.stat.exists
+- name: Pre-check, no reboot pending (no macOS update staged for restart)
+  ansible.builtin.assert:
+    that: not index.stat.exists or staged.rc != 0 or staged.stdout == '0'
+    fail_msg: a macOS update is staged for restart
+
+- name: Read keyboard and mouse idle time
+  ansible.builtin.command: "{{ ioreg_bin }} -c IOHIDSystem -d 4"
+  register: hid
+  changed_when: false
+  check_mode: false
+- name: Pre-check, not in use (no recent keyboard or mouse input)
+  ansible.builtin.assert:
+    that:
+      - hid.stdout is search('HIDIdleTime')
+      - (hid.stdout | regex_search('HIDIdleTime"? *= *([0-9]+)', '\\1') | first | int) >= (min_idle_seconds | int) * 1000000000
+    fail_msg: "Nexus had input in the last {{ min_idle_seconds }} seconds, or idle time is unreadable"
+
+- name: Read Time Machine status
+  ansible.builtin.command: "{{ tmutil_bin }} status"
+  register: tm
+  changed_when: false
+  check_mode: false
+- name: Pre-check, not in use (no Time Machine backup running)
+  ansible.builtin.assert:
+    that: tm.stdout is search('Running = 0;')
+    fail_msg: a Time Machine backup is running, or its status is unreadable

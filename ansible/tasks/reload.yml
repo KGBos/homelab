@@ -1,0 +1,27 @@
+# Stop the job, wait until launchd has dropped it, start it from the current plist.
+- name: Stop the watcher
+  ansible.builtin.command: "{{ launchctl_bin }} bootout gui/{{ uid.stdout }}/{{ label }}"
+  register: bootout
+  changed_when: bootout.rc == 0
+  failed_when: false
+- name: Wait for the old job to be gone
+  ansible.builtin.command: "{{ launchctl_bin }} print gui/{{ uid.stdout }}/{{ label }}"
+  register: gone
+  until: gone.rc != 0
+  retries: 30
+  delay: 1
+  changed_when: false
+  failed_when: gone.rc == 0
+- name: Let the old process finish its last write
+  ansible.builtin.pause:
+    seconds: 2
+- name: Note the start time
+  ansible.builtin.command: date +%s
+  register: started
+  changed_when: false
+- name: Start the watcher
+  ansible.builtin.command: "{{ launchctl_bin }} bootstrap gui/{{ uid.stdout }} {{ plist }}"
+  register: bootstrap
+  until: bootstrap.rc == 0
+  retries: 3
+  delay: 2

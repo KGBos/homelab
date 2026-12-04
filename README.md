@@ -35,6 +35,7 @@ not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 | `hosts/core/` | Firewall, Samba, Docker, apt sources, Tailscale services, systemd units |
 | `hosts/nexus/kopia-server-start` | Starts the Kopia repository server on Nexus |
 | `hosts/nexus/storage-dropout-watch/` | External-storage watcher on Nexus; see [`hosts/nexus/README.md`](hosts/nexus/README.md) |
+| `ansible/` | Trial: Nexus Homebrew and storage-watcher playbooks; see [`ansible/README.md`](ansible/README.md) |
 | `backups/` | Backup and restore payloads, restore runbooks and drill records |
 | `scripts/` | `deploy`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
 

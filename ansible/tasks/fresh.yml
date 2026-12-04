@@ -1,0 +1,21 @@
+# The watcher must be running (from `expect`, if set) and writing latest.json.
+- name: Wait for a running watcher
+  ansible.builtin.include_tasks: job.yml
+- name: Look at latest.json
+  ansible.builtin.stat:
+    path: "{{ watch_state }}/latest.json"
+  register: latest
+  until: latest.stat.exists and latest.stat.mtime >= (started.stdout | int)
+  retries: "{{ verify_retries | default(36) }}"
+  delay: "{{ verify_delay | default(5) }}"
+- name: Check that it stays up
+  ansible.builtin.pause:
+    seconds: "{{ settle_seconds | default(10) }}"
+- name: Read the job again
+  ansible.builtin.include_tasks: job.yml
+- name: Verify the watcher runs and writes fresh state
+  ansible.builtin.assert:
+    that:
+      - job_command | length > 0
+      - job_command.startswith(expect)
+    fail_msg: the watcher is not running from the expected program

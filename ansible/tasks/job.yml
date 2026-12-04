@@ -1,0 +1,17 @@
+# Sets job_command to the running watcher's command line, or '' when not running.
+- name: Ask launchd about the watcher
+  ansible.builtin.command: "{{ launchctl_bin }} print gui/{{ uid.stdout }}/{{ label }}"
+  register: job
+  changed_when: false
+  failed_when: false
+  check_mode: false
+- name: Read the running command
+  ansible.builtin.command: "{{ ps_bin }} -o command= -p {{ job.stdout | regex_search('pid = ([0-9]+)', '\\1') | first }}"
+  register: job_ps
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: job.stdout is search('state = running') and job.stdout is search('pid = [0-9]+')
+- name: Remember the running command
+  ansible.builtin.set_fact:
+    job_command: "{{ job_ps.stdout | default('') }}"
