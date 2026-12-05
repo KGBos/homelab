@@ -44,7 +44,15 @@ qBittorrent
 Uptime Kuma
 Host Core
 Host Nexus
-Nexus storage watcher'
+Nexus storage watcher
+Core homelab-backup
+Core homelab-kopia-backup
+Core kopia-core-snapshot
+Core liteflix-kopia-backup
+liteflix-server dumb-state-backup
+liteflix-server playback-watchdog
+liteflix-server torbox-429-watchdog
+liteflix-server container-health-watchdog'
 
 # Full notification object JSON — matches Uptime Kuma's Notification.save() shape.
 CONFIG=$(
