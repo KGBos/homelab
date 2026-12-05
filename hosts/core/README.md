@@ -22,12 +22,12 @@ keys, SSH keys, Docker credentials, or application secrets.
 
 `unattended-upgrades` installs Debian (security and regular) and Tailscale
 updates daily and never reboots. Docker and MX repository packages are not
-included and nothing alerts about them. Nothing alerts either when an update
-fails or is kept back; check `/var/log/unattended-upgrades/`.
+included; the [pending-update alert](#pending-update-alert) lists them. Nothing
+alerts when an update fails; check `/var/log/unattended-upgrades/`.
 
 Kernels, DKMS modules, GRUB and `mdadm` are skipped (the blacklist under
-[Base OS](#base-os)) and nothing says they are pending, so automatic runs will
-seldom or never raise a reboot notice.
+[Base OS](#base-os)), so automatic runs will seldom or never raise a reboot
+notice.
 
 When `/run/reboot-required` appears, `homelab-reboot-required.path` sends one
 ntfy notice per boot through the existing pager.
@@ -46,6 +46,22 @@ sudo systemctl enable --now homelab-reboot-required.path
 Check before relying on it: `apt-config dump | grep -E 'Origins-Pattern|Automatic-Reboot|Periodic'`
 and `sudo unattended-upgrade --dry-run --debug`.
 In that dry run, the `Allowed origins are:` line must show only Debian and Tailscale.
+
+### Pending-update alert
+
+`apticron` mails the list of all pending updates once a day to ntfy.sh, which
+publishes it at default priority. Use a new, long random topic used for nothing
+else: ntfy.sh offers no TLS for mail, so the topic and list travel in cleartext.
+
+```bash
+sudo apt install --no-install-recommends apticron bsd-mailx msmtp-mta
+sudo systemctl disable --now msmtpd
+printf '%s\n' 'account default' 'host mx1.ntfy.sh' 'from core@localhost' | sudo tee /etc/msmtprc
+read -rsp 'ntfy updates topic: ' t; echo
+sudo install -m 0600 /dev/null /etc/apticron/apticron.conf
+printf '%s\n' "EMAIL=ntfy-$t@ntfy.sh" 'SYSTEM=core' 'IPADDRESSES=" "' | sudo tee /etc/apticron/apticron.conf >/dev/null
+sudo apticron  # sends now if anything is pending
+```
 
 ## Base OS
 

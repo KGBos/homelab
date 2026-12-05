@@ -1,5 +1,7 @@
 # Operator-managed host capabilities (one Debian package per line).
 age
+apticron
+bsd-mailx
 cockpit
 cifs-utils
 docker-ce
@@ -7,6 +9,7 @@ docker-compose-plugin
 ethtool
 git
 jq
+msmtp-mta
 postgresql-client
 python3-yaml
 rsync
