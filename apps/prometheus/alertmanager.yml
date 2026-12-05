@@ -1,0 +1,11 @@
+route:
+  receiver: ntfy
+  group_by: [alertname]
+  repeat_interval: 12h
+
+receivers:
+  - name: ntfy
+    webhook_configs:
+      # https://<ntfy server>/<topic>?template=alertmanager (ntfy's built-in template)
+      - url_file: /etc/alertmanager/ntfy-url
+        send_resolved: true

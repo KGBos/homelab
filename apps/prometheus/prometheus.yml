@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+
+rule_files: [/etc/prometheus/rules.yml]
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [127.0.0.1:9096]
+
+scrape_configs:
+  # liteflix-server's existing cAdvisor. Only its host-interface byte counter is kept.
+  - job_name: liteflix-server
+    static_configs:
+      - targets: [liteflix-server:9101]
+    metric_relabel_configs:
+      - source_labels: [__name__, id, interface]
+        regex: container_network_receive_bytes_total;/;enp0s6
+        action: keep
