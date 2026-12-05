@@ -8,6 +8,8 @@ OnFailure=homelab-backup-onfailure@%n.service
 [Service]
 Type=oneshot
 ExecStart=/srv/homelab/infra/backups/homelab-kopia-backup.sh
+# Uptime Kuma heartbeat, sent only after a successful run; a failed ping never fails the job.
+ExecStartPost=-/usr/bin/curl -fsS -m 10 --retry 2 --retry-max-time 20 -o /dev/null -K /etc/kuma-push/%N.curlrc
 # Retention: a per-source policy is defined for both paired sources (latest 10
 # / hourly 48 inert at nightly cadence / daily 30 / weekly 12 / monthly 24 /
 # annual 3). Expiry is destructive, so the payload first asserts that effective

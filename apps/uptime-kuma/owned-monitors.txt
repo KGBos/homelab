@@ -56,6 +56,14 @@ Host Mainframe|desired
 Host Colossus|desired
 Pi-hole DNS|desired
 Nexus storage watcher|desired
+Core homelab-backup|desired
+Core homelab-kopia-backup|desired
+Core kopia-core-snapshot|desired
+Core liteflix-kopia-backup|desired
+liteflix-server dumb-state-backup|desired
+liteflix-server playback-watchdog|desired
+liteflix-server torbox-429-watchdog|desired
+liteflix-server container-health-watchdog|desired
 Arcane|retired
 Arcane (public)|retired
 Decypharr|retired

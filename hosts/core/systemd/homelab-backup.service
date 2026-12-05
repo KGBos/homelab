@@ -12,6 +12,8 @@ OnFailure=homelab-backup-onfailure@%n.service
 [Service]
 Type=oneshot
 ExecStart=/srv/homelab/infra/backups/homelab-backup.sh
+# Uptime Kuma heartbeat, sent only after a successful run; a failed ping never fails the job.
+ExecStartPost=-/usr/bin/curl -fsS -m 10 --retry 2 --retry-max-time 20 -o /dev/null -K /etc/kuma-push/%N.curlrc
 Nice=10
 IOSchedulingClass=best-effort
 UMask=0077
