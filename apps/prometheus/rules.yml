@@ -1,0 +1,13 @@
+groups:
+  - name: torbox
+    rules:
+      # All internet ingress on liteflix-server, so an upper bound on TorBox data.
+      - alert: TorBoxDailyData
+        expr: sum(increase(container_network_receive_bytes_total{id="/",interface="enp0s6"}[24h])) > 500e9
+        annotations:
+          summary: 'liteflix-server downloaded {{ $value | humanize }}B in 24 h (budget 500 GB)'
+      - alert: TorBoxDataMissing
+        expr: absent(container_network_receive_bytes_total{id="/",interface="enp0s6"})
+        for: 15m
+        annotations:
+          summary: 'No liteflix-server traffic data: the TorBox daily alert is blind'
