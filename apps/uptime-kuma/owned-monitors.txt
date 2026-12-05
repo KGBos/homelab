@@ -55,6 +55,7 @@ Host Core|desired
 Host Mainframe|desired
 Host Colossus|desired
 Pi-hole DNS|desired
+Nexus storage watcher|desired
 Arcane|retired
 Arcane (public)|retired
 Decypharr|retired

@@ -109,6 +109,15 @@ CREATE TEMP TABLE seed_dns (
 INSERT INTO seed_dns (name, hostname, resolver) VALUES
   ('Pi-hole DNS', 'pi.hole', '127.0.0.1');
 
+-- Push heartbeats: the job pings Kuma; silence longer than interval pages.
+CREATE TEMP TABLE seed_push (
+  name TEXT NOT NULL,
+  interval INTEGER NOT NULL
+);
+
+INSERT INTO seed_push (name, interval) VALUES
+  ('Nexus storage watcher',   180);
+
 -- Rename leftover Monolith host monitor before insert (idempotent seed).
 UPDATE monitor SET name = 'Host Nexus' WHERE name = 'Host Monolith';
 STATIC_SQL
@@ -198,6 +207,23 @@ SELECT
   '["200-299"]', 60, 1, 10,
   'A', s.resolver
 FROM seed_dns s
+WHERE NOT EXISTS (
+  SELECT 1 FROM monitor m WHERE m.name = s.name
+);
+INSERT INTO seed_counts VALUES ('inserted', changes());
+
+INSERT INTO monitor (
+  name, active, user_id, interval, type, weight,
+  method, maxretries, ignore_tls, upside_down, maxredirects,
+  accepted_statuscodes_json, retry_interval, expiry_notification, timeout,
+  push_token
+)
+SELECT
+  s.name, 1, 1, s.interval, 'push', 2000,
+  'GET', 0, 0, 0, 10,
+  '["200-299"]', 60, 0, 48,
+  lower(hex(randomblob(16)))
+FROM seed_push s
 WHERE NOT EXISTS (
   SELECT 1 FROM monitor m WHERE m.name = s.name
 );

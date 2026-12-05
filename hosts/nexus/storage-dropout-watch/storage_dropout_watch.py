@@ -885,6 +885,17 @@ def send_webhook(
         return False, str(exc)
 
 
+def send_heartbeat(url_file: Path) -> None:
+    """GET the Uptime Kuma push URL kept in url_file. No file, no heartbeat."""
+    try:
+        urllib.request.urlopen(url_file.read_text(encoding="utf-8").strip(), timeout=8).close()
+    except FileNotFoundError:
+        pass
+    except Exception as exc:  # noqa: BLE001 - a failed ping must not stop the watcher.
+        # Type only: the message can contain the URL, which holds the push token.
+        print(f"heartbeat failed: {type(exc).__name__}", file=sys.stderr)
+
+
 def record_disk_activity(
     state_dir: Path,
     lines: list[str],
@@ -982,6 +993,7 @@ def main() -> int:
     seen_kernel_lines: set[str] = set()
     next_log_scan = 0.0
     next_activity_scan = 0.0
+    next_heartbeat = 0.0
     webhook_events = {item.strip() for item in args.webhook_events.split(",") if item.strip()}
     webhook_secret: str | None = None
     if args.webhook_secret_file:
@@ -1192,6 +1204,10 @@ def main() -> int:
         flush_webhooks(force=args.once or stop)
         if args.once or stop:
             return 0
+        # Reached only after a whole poll, so a hung or blind watcher goes quiet.
+        if time.monotonic() >= next_heartbeat and "external-scan:error" not in discovered_states:
+            send_heartbeat(state_dir / "heartbeat.url")
+            next_heartbeat = time.monotonic() + 60.0
         time.sleep(max(args.poll_interval, 0.5))
 
 

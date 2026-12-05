@@ -43,7 +43,8 @@ UpSnap
 qBittorrent
 Uptime Kuma
 Host Core
-Host Nexus'
+Host Nexus
+Nexus storage watcher'
 
 # Full notification object JSON — matches Uptime Kuma's Notification.save() shape.
 CONFIG=$(
