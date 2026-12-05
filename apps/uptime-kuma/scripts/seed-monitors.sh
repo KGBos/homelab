@@ -116,7 +116,15 @@ CREATE TEMP TABLE seed_push (
 );
 
 INSERT INTO seed_push (name, interval) VALUES
-  ('Nexus storage watcher',   180);
+  ('Nexus storage watcher',   180),
+  ('Core homelab-backup', 100800),
+  ('Core homelab-kopia-backup', 100800),
+  ('Core kopia-core-snapshot', 50400),
+  ('Core liteflix-kopia-backup', 100800),
+  ('liteflix-server dumb-state-backup', 100800),
+  ('liteflix-server playback-watchdog', 2700),
+  ('liteflix-server torbox-429-watchdog', 1200),
+  ('liteflix-server container-health-watchdog', 600);
 
 -- Rename leftover Monolith host monitor before insert (idempotent seed).
 UPDATE monitor SET name = 'Host Nexus' WHERE name = 'Host Monolith';
