@@ -45,6 +45,7 @@ sudo systemctl enable --now homelab-reboot-required.path
 
 Check before relying on it: `apt-config dump | grep -E 'Origins-Pattern|Automatic-Reboot|Periodic'`
 and `sudo unattended-upgrade --dry-run --debug`.
+In that dry run, the `Allowed origins are:` line must show only Debian and Tailscale.
 
 ## Base OS
 
