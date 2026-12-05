@@ -47,6 +47,18 @@ base = {
     "smart_status": "Verified",
 }
 
+# Heartbeat: silent without a URL file; a failure neither raises nor prints the token.
+with tempfile.TemporaryDirectory() as tmp, patch.object(urllib.request, "urlopen") as opened, patch.object(sys, "stderr") as err:
+    url_file = Path(tmp) / "heartbeat.url"
+    mod.send_heartbeat(url_file)
+    assert not opened.called and not err.write.called
+    url_file.write_text("https://kuma.example.invalid/api/push/SECRET\n")
+    mod.send_heartbeat(url_file)
+    assert opened.call_args.args == ("https://kuma.example.invalid/api/push/SECRET",)
+    opened.side_effect = ValueError("SECRET")
+    mod.send_heartbeat(url_file)
+    assert "SECRET" not in "".join(c.args[0] for c in err.write.call_args_list)
+
 assert mod.classify_event(None, base) == "watcher_start"
 assert mod.classify_event(base, {**base, "present": False, "mounted": False}) == "disconnect"
 assert mod.classify_event({**base, "present": False, "mounted": False}, base) == "remount"

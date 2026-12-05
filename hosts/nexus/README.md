@@ -50,6 +50,20 @@ Check that `latest.json` in the state directory keeps updating and that
 check that it can still read the external volumes (a privacy permission may be
 needed).
 
+### Heartbeat
+
+About once a minute, after a complete poll, the watcher requests the Uptime Kuma
+push URL in `heartbeat.url` in the state directory (mode `0600`, holds a token).
+Kuma pages through ntfy after 3 minutes of silence. After `scripts/seed-kuma`
+has created the monitor, install the file from a machine that reaches both
+hosts, without printing the token (no restart needed):
+
+```bash
+ssh core '. /srv/homelab/site/site.env && sudo sqlite3 /srv/homelab/appdata/uptime-kuma/kuma.db \
+  "SELECT '\''https://uptime-kuma.$HL_TAILNET_DNS/api/push/'\'' || push_token FROM monitor WHERE name = '\''Nexus storage watcher'\''"' \
+  | ssh nexus 'umask 077; cat > ~/.state/storage-dropout-watch/heartbeat.url'
+```
+
 ### Which commit is installed
 
 ```bash
