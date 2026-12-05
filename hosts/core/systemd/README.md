@@ -172,6 +172,37 @@ Two credentials are outside the encrypted app secret archive:
 `/etc/beszel-agent/{key,token}`. See
 [secrets-inventory.md](https://github.com/KGBos/homelab-infra/blob/master/platform/secrets-inventory.md).
 
+## Job heartbeats
+
+Backups and watchdogs on Core and liteflix-server end with one `ExecStartPost=`
+curl to an Uptime Kuma push monitor; Kuma pages through ntfy when the pings stop
+(windows are in `apps/uptime-kuma/scripts/seed-monitors.sh`). The push URL holds
+a token, so it lives in `/etc/kuma-push/<unit>.curlrc` (root, mode `0600`).
+After `scripts/seed-kuma`, write the Core files without printing the tokens, then
+install the changed units and `systemctl daemon-reload`:
+
+```bash
+sudo install -d -m 0700 /etc/kuma-push
+for u in homelab-backup homelab-kopia-backup kopia-core-snapshot liteflix-kopia-backup; do
+  sudo sqlite3 /srv/homelab/appdata/uptime-kuma/kuma.db "SELECT 'url = \"http://127.0.0.1:3002/api/push/' || push_token || '\"' FROM monitor WHERE name = 'Core $u'" |
+    sudo sh -c "umask 077; cat > /etc/kuma-push/$u.curlrc"
+done
+```
+
+For liteflix-server, run from a machine that reaches both hosts:
+
+```bash
+T=$(ssh core '. /srv/homelab/site/site.env && echo "$HL_TAILNET_DNS"')
+ssh liteflix-server 'sudo install -d -m 0700 /etc/kuma-push'
+for u in dumb-state-backup playback-watchdog torbox-429-watchdog container-health-watchdog; do
+  ssh core "sudo sqlite3 /srv/homelab/appdata/uptime-kuma/kuma.db \"SELECT 'url = \\\"https://uptime-kuma.$T/api/push/' || push_token || '\\\"' FROM monitor WHERE name = 'liteflix-server $u'\"" |
+    ssh liteflix-server "sudo sh -c 'umask 077; cat > /etc/kuma-push/$u.curlrc'"
+done
+```
+
+A new monitor shows Down until its first ping. If the job's last run was good,
+send that first ping by hand: `sudo curl -fsS -o /dev/null -K /etc/kuma-push/<unit>.curlrc`.
+
 ## Btrfs scrub monitoring
 
 Two timers run `btrfs-scrub@<instance>.service` against the two Btrfs
