@@ -216,11 +216,17 @@ def disk_signature(entry: dict[str, Any], info: dict[str, Any] | None = None) ->
     return f"{media_name}:{size}:{partitions_text}"
 
 
-def external_disk_state(entry: dict[str, Any]) -> dict[str, Any]:
+def external_disk_state(entry: dict[str, Any]) -> dict[str, Any] | None:
     device_identifier = str(entry.get("DeviceIdentifier") or "")
     code, info, _error = run_plist(["/usr/sbin/diskutil", "info", "-plist", device_identifier], timeout=10.0)
-    if code != 0:
-        info = None
+    if code != 0 or info is None or (
+        info.get("BusProtocol") is None and info.get("DeviceTreePath") is None
+    ):
+        # No physical identity: the info lookup failed or raced a fast eject
+        # (e.g. a transient disk image). Don't track it as a physical disk;
+        # a real disk whose lookup transiently fails is covered by the
+        # missing-polls grace in main().
+        return None
     signature = disk_signature(entry, info)
     tracked_key = f"external-disk:{signature}"
     media_name = str((info or {}).get("MediaName") or entry.get("Content") or device_identifier)
@@ -307,11 +313,16 @@ def discover_external_states() -> dict[str, dict[str, Any]]:
 
     states: dict[str, dict[str, Any]] = {}
     entries = [entry for entry in listing.get("AllDisksAndPartitions") or [] if not entry.get("OSInternal")]
+    # Whole disks whose volumes to ignore this poll: disk images, and disks
+    # with no physical identity (info failed / null bus protocol, see
+    # external_disk_state) such as a transient image ejected mid-probe.
     image_disks: set[str] = set()
     for entry in entries:
         if entry.get("DeviceIdentifier") and entry.get("Content") != "Apple_APFS_Container":
             state = external_disk_state(entry)
-            if state["bus_protocol"] == "Disk Image":
+            if state is None:
+                image_disks.add(str(entry.get("DeviceIdentifier")))
+            elif state["bus_protocol"] == "Disk Image":
                 image_disks.add(state["device_identifier"])
             else:
                 states[state["tracked_key"]] = state
