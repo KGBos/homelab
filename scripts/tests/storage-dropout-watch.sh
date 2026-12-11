@@ -102,6 +102,26 @@ with patch.object(mod, "run_plist", fake_diskutil), patch.object(mod, "check_mou
     missing = mod.base_missing_state("Reserve", physical["tracked_key"], physical["watch_kind"])
     assert mod.classify_event(physical, missing) == "disconnect"
 
+# A transient disk image whose info lookup races its eject must not be
+# tracked as a physical disk, and its volumes must not be tracked either:
+# neither when the lookup fails outright, nor when it returns null fields.
+transient = {
+    "DeviceIdentifier": "disk20", "Content": "GUID_partition_scheme", "Size": 378009088,
+    "Partitions": [{"DeviceIdentifier": "disk20s1", "VolumeName": "Transient", "MountPoint": "/Volumes/Transient"}],
+}
+listing["AllDisksAndPartitions"] = [transient, *listing["AllDisksAndPartitions"]]
+try:
+    with patch.object(mod, "run_plist", fake_diskutil), patch.object(mod, "check_mount_responsive", return_value=True):
+        states = mod.discover_external_states()
+        assert {state["device_identifier"] for state in states.values()} == {"disk4", "disk5s1"}, states
+    with patch.dict(disk_info, {"disk20": {}}), patch.object(mod, "run_plist", fake_diskutil), patch.object(mod, "check_mount_responsive", return_value=True):
+        states = mod.discover_external_states()
+        assert {state["device_identifier"] for state in states.values()} == {"disk4", "disk5s1"}, states
+finally:
+    listing["AllDisksAndPartitions"] = [
+        entry for entry in listing["AllDisksAndPartitions"] if entry["DeviceIdentifier"] != "disk20"
+    ]
+
 with tempfile.TemporaryDirectory() as directory:
     stop_handlers = {}
 
