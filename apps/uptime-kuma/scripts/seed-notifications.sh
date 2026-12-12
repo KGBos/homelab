@@ -34,6 +34,7 @@ Homebox
 Mealie
 Home Assistant
 Beszel
+Scrutiny
 Immich
 Photos
 Pi-hole
