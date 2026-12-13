@@ -1,0 +1,131 @@
+# One app. The record in /srv/homelab/runtime/deployments is written last, so a
+# run that fails is picked up again by the next one. hl reads the same record.
+- name: "{{ app }}: read the last deployment"
+  ansible.builtin.command: cat {{ records }}/{{ app }}.json
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: record
+
+# operations/ and scripts/ run on Core, not inside the app's containers.
+- name: "{{ app }}: list files changed since then"
+  ansible.builtin.command: >-
+    git diff --name-only {{ (record.stdout | from_json).commit if record.rc == 0 else 'unknown' }}
+    HEAD -- apps/{{ app }} :(exclude)*.md
+    :(exclude)apps/{{ app }}/operations :(exclude)apps/{{ app }}/scripts
+  args:
+    chdir: "{{ infra }}"
+  become_user: "{{ core_operator }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: since
+
+# No readable starting point counts as changed.
+- name: "{{ app }}: show them"
+  ansible.builtin.debug:
+    msg: "{{ changed_files }}"
+  vars:
+    changed_files: "{{ since.stdout_lines if since.rc == 0 else ['no earlier deployment to compare with'] }}"
+
+- name: "{{ app }}: look for its hooks"
+  ansible.builtin.stat:
+    path: "{{ infra }}/apps/{{ app }}/operations/{{ item }}"
+  loop: [preflight, reload]
+  register: hooks
+
+# Creates missing folders and secrets, and stops if storage is not mounted.
+- name: "{{ app }}: prepare"
+  ansible.builtin.command: "{{ infra }}/apps/{{ app }}/operations/preflight"
+  become_user: "{{ core_operator }}"
+  changed_when: false
+  when: hooks.results[0].stat.exists
+
+- name: "{{ app }}: start or update"
+  community.docker.docker_compose_v2:
+    project_src: "{{ infra }}/apps/{{ app }}"
+    files: [compose.yaml]
+    wait: true
+    wait_timeout: 660
+  register: up
+
+# Compose does not notice edits inside mounted config files.
+- name: "{{ app }}: reload edited config"
+  ansible.builtin.command: "{{ infra }}/apps/{{ app }}/operations/reload"
+  become_user: "{{ core_operator }}"
+  when:
+    - hooks.results[1].stat.exists
+    - config_edited
+  vars: &edited
+    config_edited: "{{ since.rc != 0 or since.stdout_lines | difference(['apps/' ~ app ~ '/compose.yaml']) | length > 0 }}"
+
+- name: "{{ app }}: restart for edited config"
+  community.docker.docker_compose_v2:
+    project_src: "{{ infra }}/apps/{{ app }}"
+    files: [compose.yaml]
+    state: restarted
+    wait: true
+    wait_timeout: 660
+  when:
+    - not hooks.results[1].stat.exists
+    - config_edited
+  vars: *edited
+
+- name: "{{ app }}: check it is healthy"
+  community.docker.docker_compose_v2:
+    project_src: "{{ infra }}/apps/{{ app }}"
+    files: [compose.yaml]
+    wait: true
+    wait_timeout: 660
+  when: config_edited
+  vars: *edited
+
+- name: "{{ app }}: record the deployment"
+  when:
+    - since.rc != 0 or since.stdout != '' or up is changed
+    - not ansible_check_mode
+  block:
+    - name: "{{ app }}: list its images"
+      ansible.builtin.command: docker compose config --images
+      args:
+        chdir: "{{ infra }}/apps/{{ app }}"
+      changed_when: false
+      check_mode: false
+      register: images
+
+    - name: "{{ app }}: read the compose file"
+      ansible.builtin.stat:
+        path: "{{ infra }}/apps/{{ app }}/compose.yaml"
+        checksum_algorithm: sha256
+      register: compose
+
+    - name: "{{ app }}: folder for the record"
+      ansible.builtin.file:
+        path: "{{ records }}/{{ app }}"
+        state: directory
+        mode: "0755"
+
+    - name: "{{ app }}: keep the compose file"
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ infra }}/apps/{{ app }}/compose.yaml"
+        dest: "{{ records }}/{{ app }}/compose.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: "{{ app }}: write the record"
+      ansible.builtin.copy:
+        content: "{{ entry | to_nice_json }}\n"
+        dest: "{{ records }}/{{ app }}.json"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        entry:
+          app: "{{ app }}"
+          commit: "{{ there.stdout }}"
+          deployed_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          compose_sha256: "{{ compose.stat.checksum }}"
+          images: "{{ images.stdout_lines }}"
+          working_tree_dirty: 0
