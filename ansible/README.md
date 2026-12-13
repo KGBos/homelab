@@ -1,4 +1,26 @@
-# Ansible trial: Nexus
+# Ansible
+
+## Core: system settings
+
+[`core.yml`](core.yml) installs the files in [`hosts/core/`](../hosts/core/):
+systemd units and overrides, package update settings, Docker and Samba settings.
+It runs from another computer over SSH. `I` is the private inventory.
+
+```sh
+I=<private-checkout>/ansible/inventory/core.yml
+ansible-playbook -i "$I" ansible/core.yml --check --diff   # shows, changes nothing
+ansible-playbook -i "$I" ansible/core.yml                  # only after approval
+```
+
+- Public files use the stand-in account `operator`. The playbook writes
+  `core_operator` from the inventory instead, so do not copy those files by hand.
+- It reloads systemd but restarts and enables nothing. A changed long-running
+  service, Docker or Samba keeps its old settings until it is restarted.
+- Replaced unit, Docker and Samba files are kept beside the new ones, ending in `~`.
+- Not covered: firewall rules, packages, apt keys, secrets, `/srv/homelab/site`,
+  and removing units that are no longer in Git.
+
+## Nexus trial
 
 Homebrew formula updates and the storage-watcher install on Nexus
 ([#59](https://github.com/KGBos/homelab/issues/59)). A trial: no scheduler, and
@@ -15,7 +37,7 @@ ansible-playbook -i "$I" ansible/nexus.yml                  # only after approva
 ansible-playbook -i "$I" ansible/nexus-rollback.yml         # watcher only
 ```
 
-## Pre-checks
+### Pre-checks
 
 A failure, or a signal that cannot be read, stops the run before any change.
 
@@ -31,7 +53,7 @@ A failure, or a signal that cannot be read, stops the run before any change.
 A killed run leaves the lock behind. Once no `ansible-playbook` is running,
 remove it: `rmdir ~/.state/nexus-ansible.lock`.
 
-## What a run does
+### What a run does
 
 1. Watcher: installs the commit pinned in [`vars.yml`](vars.yml), renders the
    LaunchAgent from that commit's template, reloads, and checks that it runs

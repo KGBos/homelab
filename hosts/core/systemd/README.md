@@ -30,6 +30,8 @@ not part of the repository baseline.
 | `docker.service.d/override.conf` | Order Docker after Core storage mounts | Drop-in for distro `docker.service` |
 | `beszel-agent.service` | Send Core metrics to Beszel | Always on |
 | `statsd.service` | Agent for the Stats macOS menu-bar app (remote monitoring) | Always on |
+| `moonlight-proxy.service` | Loopback TCP relay for the Moonlight web page on Mainframe | Always on |
+| `tailscaled-pihole.service` | Second Tailscale node that serves the Pi-hole dashboard | Always on |
 | `homelab-kopia-proxy.service` | Loopback TCP relay for the Nexus Kopia Tailscale Service | Always on |
 
 The Restic and Kopia units are distinct, and so are the two Kopia
@@ -334,6 +336,10 @@ Do not run a scrub on demand as an install step: each one reads a whole
 filesystem, and the timer is already scheduled.
 
 ## Install and enable
+
+On a running Core, install changed files with
+[`ansible/core.yml`](../../../ansible/README.md#core-system-settings). It fills in
+the real account for `User=operator`; the commands below do not.
 
 ```bash
 for unit in /srv/homelab/infra/hosts/core/systemd/*.service \
