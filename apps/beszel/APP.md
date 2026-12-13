@@ -15,7 +15,7 @@ verified: 2026-08-10
 - Loopback listener: `127.0.0.1:8090`
 - Serve backend: `http://127.0.0.1:3110` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/beszel`
-- Deployment: `/srv/homelab/infra/apps/beszel` (`scripts/deploy beszel`)
+- Deployment: `/srv/homelab/infra/apps/beszel` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Off-host source backup: `/Volumes/Onyx/homelab-migrations/beszel/20260729-1422`
 - Source image digest: `sha256:897e807a065adf8e89e30ae0cd79d1f5e38fe84ccaffbc418bde9d3cdca4eacc`
 

@@ -12,7 +12,7 @@ verified: 2026-08-29
 
 - Loopback listener: `127.0.0.1:8088`
 - Tailscale service: `svc:stirling-pdf` (`https://stirling-pdf.tailnet.example`)
-- Deployment: `/srv/homelab/infra/apps/stirling-pdf` (`scripts/deploy stirling-pdf`)
+- Deployment: `/srv/homelab/infra/apps/stirling-pdf` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Data: none (stateless in-memory/temp document processing toolbox)
 - Secrets: none
 - Backup: none

@@ -18,7 +18,7 @@ verified: 2026-08-12
 - Secrets: none. The ChatGPT helper stores OAuth tokens in
   `/srv/homelab/appdata/homebox-companion/chatgpt-oauth` (inside the backup).
   Companion still sends the dummy key `lm-studio` to the loopback helper.
-- Deployment: `/srv/homelab/infra/apps/homebox-companion` (`scripts/deploy homebox-companion`)
+- Deployment: `/srv/homelab/infra/apps/homebox-companion` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source image digest: `sha256:3c381c647f9ec776e1b6d7d49164591c78ef1af5a29a6cae343542ffcffd15c4` (`duelion/homebox-companion:3.0.2`)
 
 ## Purpose

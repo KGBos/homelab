@@ -16,7 +16,7 @@ verified: 2026-08-11
 - Serve backend: `http://127.0.0.1:3121` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/paperless` (`data`, `media`, `export`, `consume`, `postgres`, `redis`)
 - Secrets: `/srv/homelab/secrets/paperless/paperless.env`
-- Deployment: `/srv/homelab/infra/apps/paperless` (`scripts/deploy paperless`)
+- Deployment: `/srv/homelab/infra/apps/paperless` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source version: `3.0.5` (PostgreSQL + Tika/Gotenberg)
 - Source image digest: `sha256:65a4cabf0169ea7fbd90ab7bb28ba3f8b5909613635acda1a03ad606f34b456b` (`ghcr.io/paperless-ngx/paperless-ngx`); companion images (valkey, postgres, gotenberg, tika) are individually pinned in `compose.yaml`
 

@@ -10,6 +10,7 @@
 /hosts/                                      @KGBos
 /platform/                                   @KGBos
 /backups/                                    @KGBos
+/ansible/                                    @KGBos
 /apps/*/operations/                          @KGBos
 /apps/*/tailscale-service.json               @KGBos
 /apps/homebox-companion/chatgpt-oauth-proxy.py @KGBos

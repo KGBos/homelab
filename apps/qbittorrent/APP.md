@@ -24,7 +24,7 @@ staging path and are seeded in place.
 - Loopback WebUI: `http://127.0.0.1:8180`
 - Serve backend: `http://127.0.0.1:3115` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/qbittorrent`
-- Deployment: `/srv/homelab/infra/apps/qbittorrent` (`scripts/deploy qbittorrent`)
+- Deployment: `/srv/homelab/infra/apps/qbittorrent` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source image digest: `sha256:65c5c08ef4adf2c971b3a20f9440fa17a2061584141e0f2eaf501a09baf79e70`
   (`ghcr.io/hotio/qbittorrent:release`)
 - Runs as `PUID`/`PGID` `1000` (`operator`), matching the preserved appdata and
@@ -299,19 +299,18 @@ These are outside Compose and must hold for connectable seeding:
 
 ## Deploy
 
-qbittorrent is in `config/auto-deploy-apps.txt`, so the Update button
-redeploys it with the other apps when its inputs change. A redeploy restarts
-the container mid-seed. On Core the appdata path has been a real directory since
+Merging does not deploy qbittorrent; Ansible does, after a preview:
+[`ansible/README.md`](../../ansible/README.md#core-apps). A redeploy restarts the
+container mid-seed. On Core the appdata path has been a real directory since
 the step below was done (checked 2026-11-29), so it is only needed on a fresh host.
 
 Materialize the real appdata directory **first** (replace the legacy symlink,
-copy the preserved state, keep the source) so the bind mount and the mandatory
-pre-deploy snapshot both operate on a real directory — see
+copy the preserved state, keep the source) so the bind mount and the backup both
+operate on a real directory — see
 [`/srv/homelab/appdata/qbittorrent` must be a real directory](#srvhomelabappdataqbittorrent-must-be-a-real-directory).
-Then deploy:
+Then deploy with Ansible and check:
 
 ```bash
-scripts/deploy qbittorrent
 scripts/status --ps qbittorrent
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8180/
 stamp="$(sudo ls -1d /srv/homelab/backups/automated/2* | sort | tail -1)"
@@ -320,7 +319,7 @@ sudo tar -tzf "$stamp/qbittorrent-state.tar.gz" | grep -c 'data/BT_backup/.*\.to
 ```
 
 The config member must be present. The torrent count may be zero after rotation;
-the pre-deploy snapshot fails closed on a missing live config instead of
+the backup fails closed on a missing live config instead of
 recording an empty recovery point (issue #191).
 
 ## Advertise (Core)

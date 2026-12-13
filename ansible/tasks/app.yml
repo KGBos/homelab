@@ -71,13 +71,15 @@
     - config_edited
   vars: *edited
 
-- name: "{{ app }}: check it is healthy"
+- name: "{{ app }}: check it is healthy after the reload"
   community.docker.docker_compose_v2:
     project_src: "{{ infra }}/apps/{{ app }}"
     files: [compose.yaml]
     wait: true
     wait_timeout: 660
-  when: config_edited
+  when:
+    - hooks.results[1].stat.exists
+    - config_edited
   vars: *edited
 
 - name: "{{ app }}: record the deployment"
