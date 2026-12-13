@@ -52,7 +52,7 @@ sudo tailscale serve --yes --service=svc:vaultwarden --https=443 http://127.0.0.
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8222/alive
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3120/alive
-scripts/serve status vaultwarden
+curl -sS -o /dev/null -w '%{http_code}\n' https://vaultwarden.tailnet.example/
 ```
 
 ## Current status

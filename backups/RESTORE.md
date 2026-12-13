@@ -387,18 +387,20 @@ scripts/deploy --all
 scripts/status --ps
 ```
 
-Serve configuration is per-host and does not come back with the files. For every
-row in [services.tsv](../hosts/core/tailscale/services.tsv), configure the
-endpoint on Core, then confirm the tailnet approved this host:
+Serve configuration is per-host and does not come back with the files. From
+another computer, add every row in
+[services.tsv](../hosts/core/tailscale/services.tsv), then confirm in the admin
+console that the tailnet approved this host
+([how](../ansible/README.md#core-tailscale-services)):
 
 ```bash
-sudo tailscale serve --yes --service=svc:<name> --https=443 http://127.0.0.1:<port>
-scripts/serve status
+ansible-playbook -i "$I" ansible/tailscale.yml --check
+ansible-playbook -i "$I" ansible/tailscale.yml
 ```
 
 Follow the [Tailscale Services rules](https://github.com/KGBos/homelab-infra/blob/master/docs/agents/operations.md#tailscale-services).
 Service definition, host advertisement, approval, and end-to-end reachability are
-separate states. `scripts/serve status` reports which one you are in. Dograh needs a
+separate states. Dograh needs a
 second `--set-path=/api/v1` endpoint; see
 [apps/dograh/RETIREMENT.md](https://github.com/KGBos/homelab-infra/blob/master/apps/dograh/RETIREMENT.md).
 
@@ -511,7 +513,8 @@ that record. See [apps/beszel/APP.md](../apps/beszel/APP.md).
 The restore is not done because containers are running.
 
 1. `scripts/status` — every managed app `HEALTHY`, `CONFIG` `MATCH`.
-2. `scripts/serve status` — every row `ONLINE`.
+2. `ansible/tailscale.yml --check` changes nothing, and each web service in
+   `services.tsv` opens at `https://<name>.<tailnet>/`.
 3. `scripts/reconcile --prune` — no stale or unmanaged resources (read-only preview).
 4. Each app's `verify:` command from its `APP.md` contract block passes.
 5. Log in to Open WebUI and Immich as a real user and confirm your own data is

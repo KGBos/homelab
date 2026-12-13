@@ -69,10 +69,9 @@ sudo tailscale serve --yes --service=svc:mealie --https=443 http://127.0.0.1:992
 
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9925/api/app/about
-scripts/serve status mealie
 curl -fsS -o /dev/null -w '%{http_code}\n' https://mealie.tailnet.example/api/app/about
 ```
 
 Verified 2026-11-28: deployed on Core, `svc:mealie` defined and advertised
-(`scripts/serve status mealie` ONLINE, HTTPS 200), and the default first-account
+(HTTPS 200), and the default first-account
 password changed.

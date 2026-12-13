@@ -42,6 +42,23 @@ ansible-playbook -i "$I" ansible/apps.yml -e apps=mealie,homebox   # only after 
 - To undo an update, revert its PR and run this again. That does not undo a
   database upgrade; see [`RESTORE.md`](../backups/RESTORE.md).
 
+## Core: Tailscale services
+
+[`tailscale.yml`](tailscale.yml) makes Core offer the named services in
+[`services.tsv`](../hosts/core/tailscale/services.tsv):
+
+```sh
+ansible-playbook -i "$I" ansible/tailscale.yml --check   # shows, changes nothing
+ansible-playbook -i "$I" ansible/tailscale.yml           # only after approval
+```
+
+- A new name must also be defined and approved in the Tailscale admin console:
+  port `tcp:443`, tags `tag:homelab-service` and `tag:app`. Until then the run
+  fails at its last check.
+- Pointing a service at another port can drop its open connections.
+- It lists services that Core offers but Git does not, and leaves them alone.
+  `scripts/retire` removes a service.
+
 ## Nexus trial
 
 Homebrew formula updates and the storage-watcher install on Nexus

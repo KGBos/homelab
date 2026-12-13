@@ -45,7 +45,7 @@ sudo tailscale serve --yes --service=svc:paperless --https=443 http://127.0.0.1:
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8010/
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3121/
-scripts/serve status paperless
+curl -sS -o /dev/null -w '%{http_code}\n' https://paperless.tailnet.example/
 ```
 
 ## Current status

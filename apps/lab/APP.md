@@ -62,7 +62,7 @@ sudo tailscale serve --yes https://core.tailnet.example:3090 http://127.0.0.1:30
 
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3090/   # expect 200
-scripts/serve status lab                                                 # expect ONLINE
+curl -sS -o /dev/null -w '%{http_code}\n' https://lab.tailnet.example/
 ```
 
 ## Rollback

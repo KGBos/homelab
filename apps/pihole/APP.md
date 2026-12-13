@@ -152,7 +152,7 @@ dig +short +time=2 +tries=1 @192.0.2.10 pi.hole
 dig +tcp +short +time=2 +tries=1 @192.0.2.10 pi.hole
 dig +short +time=2 +tries=1 @<core-lan-ip> example.com
 dig +short +time=2 +tries=1 -x 192.0.2.10 @192.0.2.10
-scripts/serve status pihole
+curl -sS -o /dev/null -w '%{http_code}\n' https://pihole.tailnet.example/
 ```
 
 Admin HTTPS 302 proves the website, not DNS. Both UDP and TCP `:53` must

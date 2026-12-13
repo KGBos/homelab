@@ -53,7 +53,7 @@ sudo tailscale serve --yes --service=svc:home-assistant --https=443 http://127.0
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8123/manifest.json
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3125/manifest.json
-scripts/serve status home-assistant
+curl -sS -o /dev/null -w '%{http_code}\n' https://home-assistant.tailnet.example/
 ```
 
 ## Current status

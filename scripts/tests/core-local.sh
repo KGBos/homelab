@@ -7,7 +7,7 @@ if [[ -z "${HL_MUTATOR_LOCK:-}" ]]; then
   export HL_MUTATOR_LOCK="$_CORE_LOCAL_TMP/hl-mutator.lock"
 fi
 
-for script in deploy stop status diff rollback backup reconcile retire serve new seed-kuma; do
+for script in deploy stop status diff rollback backup reconcile retire new seed-kuma; do
   bash -n "$ROOT/scripts/$script"
 done
 bash -n "$ROOT/backups/restore-test.sh"

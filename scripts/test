@@ -21,7 +21,6 @@ SUITES=(
   deployment-relevance
   rollback-fail-closed
   retire
-  serve
   new
   container-health
   container-alerts
@@ -41,6 +40,7 @@ SUITES=(
   ansible-nexus
   ansible-core
   ansible-apps
+  ansible-tailscale
 )
 
 JOBS="${HL_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
