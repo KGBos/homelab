@@ -11,7 +11,7 @@ verified: 2026-11-20
 # Service gateway contract
 
 - Role: always-on loopback reverse proxy between Tailscale Serve and Core apps
-- Deployment: `/srv/homelab/infra/apps/service-gateway` (`scripts/deploy service-gateway`)
+- Deployment: `/srv/homelab/infra/apps/service-gateway` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Health listen: `127.0.0.1:3199` (always 200; does not depend on apps)
 - State: ephemeral per-service usage TSV logs live at `/srv/homelab/appdata/service-gateway/logs` (collector state at `/srv/homelab/appdata/service-gateway/state.json`); gateway config and down page live in this directory.
 - Source image digest: `sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2` (`nginx:alpine`)
@@ -72,8 +72,9 @@ pushes `homelab_service_human_requests_total` and
 
 ## Deploy
 
+Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
+
 ```bash
-scripts/deploy service-gateway
 scripts/status --ps service-gateway
 curl -fsS http://127.0.0.1:3199/
 ```

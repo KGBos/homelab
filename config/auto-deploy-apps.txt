@@ -1,11 +1,6 @@
 # Managed applications approved for automatic deployment after a clean fast-forward.
 # Deploys take no backup of their own; stateful data is protected by the nightly
 # backup and Kopia snapshots (see backups/RESTORE.md).
-homepage
 immich
-lab
-photos
-pihole
-service-gateway
 uptime-kuma
 vaultwarden

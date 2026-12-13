@@ -17,7 +17,7 @@ verified: 2026-08-16
 - Serve backend: `http://127.0.0.1:3124` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/pihole`
 - Secrets: `/srv/homelab/secrets/pihole/pihole.env` (`FTLCONF_webserver_api_password`)
-- Deployment: `/srv/homelab/infra/apps/pihole` (`scripts/deploy pihole`)
+- Deployment: `/srv/homelab/infra/apps/pihole` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source image digest: `sha256:5b9c8cf51de7d6d3f2240dbe72baf5f06e1fd39cb4d77a99fab4fa13e23bd1be` (`pihole/pihole:latest`)
 
 ## Purpose
@@ -106,7 +106,7 @@ the TOTP secret in Git. The application password keeps the Homepage widget
 working once 2FA is on.
 
 Lost password: set a new `FTLCONF_webserver_api_password` in the env file
-and `scripts/deploy pihole`.
+and deploy pihole with [Ansible](../../ansible/README.md#core-apps).
 
 ## Tailnet DNS (operator)
 
@@ -160,14 +160,9 @@ answer.
 
 ## Deploy
 
-```bash
-scripts/deploy pihole
-# First install creates /srv/homelab/secrets/pihole/pihole.env in preflight.
-scripts/deploy service-gateway
-scripts/deploy homepage
-scripts/deploy lab
-scripts/seed-kuma
-```
+Deploy `pihole,service-gateway,homepage,lab` with [Ansible](../../ansible/README.md#core-apps), then run
+`scripts/seed-kuma` on Core. First install creates
+`/srv/homelab/secrets/pihole/pihole.env` in preflight.
 
 ## Current status
 

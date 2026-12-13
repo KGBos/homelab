@@ -20,7 +20,7 @@ verified: 2026-08-10
 
 ## Backup
 
-Stateful app (`config/stateful-apps.txt`). `backups/homelab-backup.sh` produces `upsnap-appdata.tar.gz` (tar of `/srv/homelab/appdata/upsnap`). On a fresh host or before first deploy, the pre-deploy backup hook skips the archive cleanly (`not deployed yet`); once deployed, the snapshot fails closed if the appdata directory is missing or unreadable.
+Stateful app (`config/stateful-apps.txt`). `backups/homelab-backup.sh` produces `upsnap-appdata.tar.gz` (tar of `/srv/homelab/appdata/upsnap`). On a fresh host or before first deploy, the nightly backup skips the archive cleanly (`not deployed yet`); once deployed, the backup fails closed if the appdata directory is missing or unreadable.
 
 ## Managed hosts
 

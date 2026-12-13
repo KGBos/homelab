@@ -16,7 +16,7 @@ verified: 2026-08-11
 - Serve backend: `http://127.0.0.1:3119` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/homepage` (runtime copy of YAML + caches)
 - Desired config: `apps/homepage/config/*.yaml` in Git (synced by preflight)
-- Deployment: `/srv/homelab/infra/apps/homepage` (`scripts/deploy homepage`)
+- Deployment: `/srv/homelab/infra/apps/homepage` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source image digest: `sha256:643bd0be730d40f69d58028a55d1a896739333e8815786df42bc97f109ecbe61` (`ghcr.io/gethomepage/homepage:latest`)
 
 ## Purpose
@@ -50,8 +50,9 @@ listed in `config/stateful-apps.txt` and declares `backup: none`.
 
 ## Deploy
 
+Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
+
 ```bash
-scripts/deploy homepage
 scripts/status --ps homepage
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3003/
 ```
