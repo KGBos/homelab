@@ -24,3 +24,7 @@ scrutiny              http://127.0.0.1:8084
 speedtest-tracker     http://127.0.0.1:8082
 stirling-pdf          http://127.0.0.1:8088
 mealie                http://127.0.0.1:9925
+
+# The Kopia proxy and LiteFlix.
+kopia                 tcp://127.0.0.1:51517
+liteflix              http://127.0.0.1:18084

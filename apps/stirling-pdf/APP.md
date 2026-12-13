@@ -40,5 +40,5 @@ curl -fsS -o /dev/null -w '%{http_code}
 ' http://127.0.0.1:8088/
 
 # Tailscale service status
-scripts/serve status stirling-pdf
+curl -sS -o /dev/null -w '%{http_code}\n' https://stirling-pdf.tailnet.example/
 ```

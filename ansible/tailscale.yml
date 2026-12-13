@@ -1,0 +1,75 @@
+# The named Tailscale services Core offers, from hosts/core/tailscale/services.tsv.
+- name: Set Core's Tailscale services
+  hosts: core
+  become: true
+  gather_facts: false
+  vars:
+    rows: "{{ lookup('file', playbook_dir ~ '/../hosts/core/tailscale/services.tsv').splitlines() | map('regex_replace', '\\s*#.*$', '') | select }}"
+    wanted: "{{ dict(rows | map('split')) }}"
+    live: "{{ (live_json.stdout | from_json).services | default({}) }}"
+    todo: "{{ wanted | dict2items | rejectattr('key', 'in', matching) }}"
+    matching: >-
+      {%- set same = [] -%}
+      {%- for name, target in wanted.items() if live['svc:' ~ name] is defined
+            and live['svc:' ~ name].endpoints == {'tcp:443': target}
+            and live['svc:' ~ name].advertised | default(true) -%}
+      {%- set _ = same.append(name) -%}
+      {%- endfor -%}
+      {{ same }}
+  tasks:
+    - name: Read what Core offers now
+      ansible.builtin.command: tailscale serve get-config --all
+      register: live_json
+      changed_when: false
+      check_mode: false
+
+    - name: Preview, services that would be added or pointed elsewhere
+      ansible.builtin.debug:
+        msg: "{{ item.key }}: {{ (live['svc:' ~ item.key] | default({})).endpoints | default('not offered') }} -> {{ item.value }}"
+      loop: "{{ todo }}"
+      loop_control:
+        label: "{{ item.key }}"
+      changed_when: true
+      when: ansible_check_mode
+
+    - name: Offered by Core but not in services.tsv (left alone)
+      ansible.builtin.debug:
+        msg: "{{ live.keys() | map('regex_replace', '^svc:', '') | difference(wanted.keys()) | sort }}"
+
+    - name: Add or repoint services
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - serve
+          - --yes
+          - "--service=svc:{{ item.key }}"
+          - "{{ '--tcp=443' if item.value.startswith('tcp:') else '--https=443' }}"
+          - "{{ item.value }}"
+      loop: "{{ todo }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: served
+      changed_when: true
+
+    - name: Read this tailnet's name
+      ansible.builtin.command: tailscale status --json
+      register: ts
+      changed_when: false
+      when: served is changed
+
+    # A new name fails here until it is defined and approved in the admin console.
+    - name: Changed web services answer
+      ansible.builtin.uri:
+        url: "https://{{ item.item.key }}.{{ (ts.stdout | from_json).MagicDNSSuffix }}/"
+        follow_redirects: none
+        status_code: [200, 301, 302, 303, 307, 308, 401]
+      loop: "{{ served.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      register: answer
+      until: answer is succeeded
+      retries: 6
+      delay: 5
+      when:
+        - served is changed
+        - item.item.value.startswith('http')

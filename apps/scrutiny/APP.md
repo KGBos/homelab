@@ -56,7 +56,6 @@ sudo tailscale serve --yes --service=svc:scrutiny --https=443 http://127.0.0.1:8
 
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8084/   # expect 200
-scripts/serve status scrutiny                                            # expect ONLINE after live onboarding
 curl -fsS -o /dev/null -w '%{http_code}\n' https://scrutiny.tailnet.example/
 ```
 

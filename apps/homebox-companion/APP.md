@@ -84,7 +84,7 @@ sudo tailscale serve --yes --service=svc:homebox-companion --https=443 http://12
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8001/api/version
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4010/health/liveliness
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3123/api/version
-scripts/serve status homebox-companion
+curl -sS -o /dev/null -w '%{http_code}\n' https://homebox-companion.tailnet.example/
 ```
 
 ## Current status

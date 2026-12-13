@@ -53,7 +53,7 @@ sudo tailscale serve --yes --service=svc:homebox --https=443 http://127.0.0.1:31
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7745/api/v1/status
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3122/api/v1/status
-scripts/serve status homebox
+curl -sS -o /dev/null -w '%{http_code}\n' https://homebox.tailnet.example/
 ```
 
 ## Current status

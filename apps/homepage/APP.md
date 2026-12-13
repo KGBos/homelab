@@ -71,9 +71,8 @@ sudo tailscale serve --yes --service=svc:homepage --https=443 http://127.0.0.1:3
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3003/   # expect 200
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3119/   # gateway → app
-scripts/serve status homepage                                            # expect ONLINE
 curl -fsS -o /dev/null -w '%{http_code}\n' https://homepage.tailnet.example/
-# HTTPS may fail with a cert error while ACME is rate-limited; loopback +
-# `scripts/serve status homepage` (ONLINE) are the authoritative local checks.
+# HTTPS may fail with a cert error while ACME is rate-limited; then go by the
+# two local checks above.
 # See STATUS.md Homepage row.
 ```

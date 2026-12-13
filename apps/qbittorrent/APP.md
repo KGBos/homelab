@@ -283,9 +283,8 @@ These are outside Compose and must hold for connectable seeding:
    [apps/servarr/RETIREMENT.md](https://github.com/KGBos/homelab-infra/blob/master/apps/servarr/RETIREMENT.md)); do not assume
    either.
    - **Defined**: `Self.CapMap["services/qbittorrent"]` exists → advertise.
-   - **UNDEFINED**: define it first with `scripts/serve define qbittorrent` (or the
-     documented VIP Services API `PUT` using tags `tag:homelab-service` +
-     `tag:app`), then advertise.
+   - **UNDEFINED**: define it first in the Tailscale admin console (port
+     `tcp:443`, tags `tag:homelab-service` + `tag:app`), then advertise.
    - Advertise with
      `sudo tailscale serve --service=svc:qbittorrent --https=443 http://127.0.0.1:3115`,
      confirm Core is registered via the matching `service-host` CapMap entry, and
@@ -325,23 +324,17 @@ recording an empty recovery point (issue #191).
 ## Advertise (Core)
 
 Confirm the definition first. If `Self.CapMap["services/qbittorrent"]` is absent
-(it was cleared with the retired media stack), define it before advertising:
-
-```bash
-scripts/serve define qbittorrent
-```
-
-`scripts/serve define` PUTs `svc:qbittorrent` with `tag:homelab-service` + `tag:app`
-via the tailnet VIP Services API (the same call documented in
-[Tailscale Services guide](https://github.com/KGBos/homelab-infra/blob/master/docs/agents/operations.md#tailscale-services)). Then advertise the gateway:
+(it was cleared with the retired media stack), define `svc:qbittorrent` in the admin
+console before advertising, with port `tcp:443` and tags `tag:homelab-service` +
+`tag:app` (see the [Tailscale Services guide](https://github.com/KGBos/homelab-infra/blob/master/docs/agents/operations.md#tailscale-services)).
+Then advertise the gateway:
 
 ```bash
 sudo tailscale serve --yes --service=svc:qbittorrent --https=443 http://127.0.0.1:3115
-scripts/serve status qbittorrent
+curl -sS -o /dev/null -w '%{http_code}\n' https://qbittorrent.tailnet.example/
 ```
 
-`scripts/serve status` proves definition, host registration, and the local backend;
-it is not end-to-end proof. Also confirm Core appears in the matching
+Run on Core, that is not end-to-end proof. Also confirm Core appears in the matching
 `service-host` CapMap entry and load
 `https://qbittorrent.tailnet.example` from another authorized tailnet device.
 
