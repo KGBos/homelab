@@ -6,12 +6,9 @@ straight from it.
 
 ## How a change reaches Core
 
-1. Open a pull request. CI runs `bash scripts/test` on GitHub-hosted runners.
-2. Merge to `master`. `.github/workflows/auto-merge.yaml` turns on auto-merge
-   for every non-draft PR, so it squash-merges once approved with `test` green.
-   Paths listed in `.github/CODEOWNERS` (hosts, deploy scripts, config,
-   backups, workflows) also need the owner's approval, enforced by the
-   "Require review from Code Owners" rule on `master`.
+1. Open a draft pull request. CI runs `bash scripts/test` on GitHub-hosted runners.
+2. Follow the [merge checklist](#the-one-merge-path-in-order) before merging to
+   `master`.
 3. Core's `homelab-git-pull.timer` checks `origin/master` every 5 minutes,
    fast-forwards the checkout and sends one ntfy message per merge pulled.
 4. Apps deploy with Ansible, after a preview:
@@ -20,23 +17,32 @@ straight from it.
 
 ### The one merge path, in order
 
-1. Spotter approves the exact head. A request-changes blocks the path until a
-   new head is approved. No approval carries over to a different head.
-2. Harbour flips the PR ready and posts the merge record. The merge record
-   is mandatory and states the exact head SHA, Spotter's approval, and the
-   required-check results on that head; once merged, Harbour completes it
-   with whether the post-merge test ran on the merge commit (item 4).
-3. The enable check arms: `.github/workflows/auto-merge.yaml` enables squash
-   auto-merge on a non-draft PR.
-4. Merge, once the `Protect master` ruleset is satisfied.
+1. While the PR is a draft, Spotter approves its exact head and Harbour checks
+   that the required GitHub checks passed on that SHA. A request for changes
+   blocks the checklist until Spotter approves the updated head.
+2. Harbour posts the merge record before anyone marks the PR ready. It records
+   the head SHA, Spotter's approval, and the required-check results. Harbour
+   confirms that the record still matches the current PR head.
+3. Leon marks the PR ready after those checks. For a same-repository PR,
+   `.github/workflows/auto-merge.yaml` can enable squash auto-merge as soon as
+   the ready event fires. The workflow also runs when a non-draft PR is opened
+   or reopened, so keep it in draft until the record is complete.
+4. GitHub allows the merge once `Protect master` is satisfied. Check the PR
+   merge box for any outstanding required reviews, including code-owner
+   review for paths covered by `.github/CODEOWNERS`. After the merge, Harbour
+   records the merge SHA and its post-merge test state.
 
-Owner exception, for PRs authored by Leon (the code owner, `@KGBos` in
-`.github/CODEOWNERS`): Leon's ready flip is recorded in the merge record as
-the code-owner approval, because author and code owner are the same person.
-Spotter's exact-head approval (a request-changes still blocks), Harbour's
-merge record, and green required checks remain mandatory. The platform
-mechanism behind this for owner-authored PRs is unverified (see required
-checks below); this wording does not change any GitHub setting.
+If the head needs to change after the PR is ready, disable auto-merge and
+return the PR to draft before pushing. If it has already changed, disable
+auto-merge immediately if it is still enabled, then return it to draft.
+Repeat the approval, CI, and merge-record checks on the new SHA before marking
+it ready again.
+
+For Leon-authored PRs, Harbour records Leon's ready action as owner sign-off
+in the merge record. Honour GitHub's code-owner review requirement separately.
+If GitHub still shows a required code-owner review on a Leon-authored PR, keep
+the merge blocked until Leon confirms a path that satisfies branch protection.
+Spotter's approval, the merge record, and green required checks still apply.
 
 ### Required checks (read from the ruleset API, 2026-12-13)
 
@@ -47,10 +53,9 @@ Ruleset "Protect master" (id 28347404, active), read 2026-12-13:
   review threads resolved, stale approvals dismissed on push.
 - Deletion blocked, linear history required, non-fast-forward blocked.
 
-Unknown remainder: how code-owner review is satisfied in practice for
-owner-authored PRs (an author cannot approve their own PR in the GitHub UI)
-is unverified from API evidence. The `Analyze` checks run on push but are
-not in this required list.
+GitHub's handling of required code-owner review when Leon authors a PR is
+unverified. The PR merge box shows whether GitHub still requires that review.
+The `Analyze` checks appear outside the required list.
 
 ### Post-merge test: known blocker
 
