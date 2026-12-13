@@ -1,0 +1,12 @@
+[Unit]
+Description=Moonlight Web Proxy to Mainframe
+After=network.target tailscaled.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/socat TCP-LISTEN:43780,fork,reuseaddr,bind=127.0.0.1 TCP:mainframe:43780
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

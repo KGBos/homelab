@@ -39,6 +39,7 @@ SUITES=(
   kuma-monitor-ownership
   storage-dropout-watch
   ansible-nexus
+  ansible-core
 )
 
 JOBS="${HL_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"

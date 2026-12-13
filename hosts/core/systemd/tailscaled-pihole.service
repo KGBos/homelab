@@ -1,0 +1,12 @@
+[Unit]
+Description=Tailscale node pihole (Pi-hole dashboard serve)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/sbin/tailscaled --tun=userspace-networking --statedir=/var/lib/tailscale-pihole --socket=/var/run/tailscale-pihole/tailscaled.sock --port=41642
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
