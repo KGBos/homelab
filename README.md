@@ -18,6 +18,63 @@ straight from it.
    [`ansible/README.md`](ansible/README.md#core-apps). Merging alone does not
    change a running app.
 
+### The one merge path, in order
+
+1. Spotter approves the exact head. A request-changes blocks the path until a
+   new head is approved. No approval carries over to a different head.
+2. Harbour flips the PR ready and posts the merge record. The merge record
+   is mandatory and states the exact head SHA, Spotter's approval, and the
+   required-check results on that head; once merged, Harbour completes it
+   with whether the post-merge test ran on the merge commit (item 4).
+3. The enable check arms: `.github/workflows/auto-merge.yaml` enables squash
+   auto-merge on a non-draft PR.
+4. Merge, once the `Protect master` ruleset is satisfied.
+
+Owner exception, for PRs authored by Leon (the code owner, `@KGBos` in
+`.github/CODEOWNERS`): Leon's ready flip is recorded in the merge record as
+the code-owner approval, because author and code owner are the same person.
+Spotter's exact-head approval (a request-changes still blocks), Harbour's
+merge record, and green required checks remain mandatory. The platform
+mechanism behind this for owner-authored PRs is unverified (see required
+checks below); this wording does not change any GitHub setting.
+
+### Required checks (read from the ruleset API, 2026-12-13)
+
+Ruleset "Protect master" (id 28347404, active), read 2026-12-13:
+
+- Required status check: `test`.
+- Pull request rule: at least 1 approval, code-owner review required,
+  review threads resolved, stale approvals dismissed on push.
+- Deletion blocked, linear history required, non-fast-forward blocked.
+
+Unknown remainder: how code-owner review is satisfied in practice for
+owner-authored PRs (an author cannot approve their own PR in the GitHub UI)
+is unverified from API evidence. The `Analyze` checks run on push but are
+not in this required list.
+
+### Post-merge test: known blocker
+
+`.github/workflows/ci.yaml` runs `bash scripts/test` on pushes to `master`
+as well as on PRs, and the required test should also run on the merge
+commit after landing. It does not reliably do so today: squash merges
+armed by auto-merge are performed with the workflow token, and pushes made
+by that token do not trigger a new CI run (for example merge commits
+`19a25fd`, `d166268` and `e87c683` have no `test` check-run, while direct
+pushes do). Making the test run per merge commit needs a token decision by
+the owner (for example a GitHub App token for the enable step); that change
+is not drafted here. Until then the merge record must state plainly whether
+the post-merge test ran on the merge commit or is pending or blocked.
+
+### Work discipline
+
+- A task waiting over 5 minutes states its wait reason, expected length,
+  and resume trigger in its first line, so a deliberate wait never looks stuck.
+- One live change at a time.
+- Ask the owning seat before cancelling a running task.
+- Verify current head, code, issue, and open PRs before creating anything.
+- Seat names and titles in this section are frozen; they change only when
+  the behaviour they name changes.
+
 To update Core's checkout without waiting for the next tick, see
 "Deploy now" in [`hosts/core/systemd/README.md`](hosts/core/systemd/README.md).
 To stop Core pulling merges during risky host work, run
