@@ -9,7 +9,6 @@ homebox
 homebox-companion
 immich
 lab
-librespeed
 mealie
 openspeedtest
 paperless

@@ -20,6 +20,29 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
 - Not covered: firewall rules, packages, apt keys, secrets, `/srv/homelab/site`,
   and removing units that are no longer in Git.
 
+## Core: apps
+
+[`apps.yml`](apps.yml) deploys apps from Core's checkout of `master`. It is
+replacing `scripts/deploy`, one group of apps at a time. An app belongs to one
+of them: apps listed in [`auto-deploy-apps.txt`](../config/auto-deploy-apps.txt)
+deploy when a change is merged, and `apps.yml` refuses them. Managed apps that
+are not in that list deploy only when someone runs this, after merging:
+
+```sh
+ansible-playbook -i "$I" ansible/apps.yml -e apps=librespeed --check --diff
+ansible-playbook -i "$I" ansible/apps.yml -e apps=librespeed   # only after approval
+```
+
+- Needs the `community.docker` collection, which the full `ansible` package includes.
+- The preview lists the app's files that changed since its last deployment, and
+  whether containers would be replaced. It does not run the app's own
+  `operations/preflight` check, so a missing disk or secret shows up in the real run.
+- It stops if this computer and Core are on different commits, or if files were
+  edited on Core.
+- It takes no backup. Before a risky update, run `scripts/backup run` on Core.
+- To undo an update, revert its PR and run this again. That does not undo a
+  database upgrade; see [`RESTORE.md`](../backups/RESTORE.md).
+
 ## Nexus trial
 
 Homebrew formula updates and the storage-watcher install on Nexus

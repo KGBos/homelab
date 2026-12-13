@@ -1,0 +1,70 @@
+# Deploys apps on Core from its checkout: -e apps=librespeed or -e apps=a,b
+# An app that merging still deploys (config/auto-deploy-apps.txt) is refused, so
+# only one tool ever manages an app. See README.md.
+- name: Deploy apps on Core
+  hosts: core
+  become: true
+  gather_facts: false
+  vars:
+    infra: /srv/homelab/infra
+    records: /srv/homelab/runtime/deployments
+    config: "{{ playbook_dir }}/../config"
+    app_names: "{{ (apps | default('')).split(',') | map('trim') | select | list }}"
+    managed: "{{ lookup('file', config ~ '/managed-apps.txt').splitlines() | map('trim') }}"
+    automatic: "{{ lookup('file', config ~ '/auto-deploy-apps.txt').splitlines() | map('trim') }}"
+  tasks:
+    - name: Check the app names
+      ansible.builtin.assert:
+        that:
+          - app_names | length > 0
+          - app_names | difference(managed) | length == 0
+          - app_names | intersect(automatic) | length == 0
+        fail_msg: >-
+          Pass -e apps=NAME. Not in managed-apps.txt: {{ app_names | difference(managed) }}.
+          Still deployed by merging: {{ app_names | intersect(automatic) }}.
+
+    - name: Read this computer's commit
+      ansible.builtin.command: git rev-parse HEAD
+      args:
+        chdir: "{{ playbook_dir }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+      register: here
+
+    # GIT_OPTIONAL_LOCKS: reading must not write to the timer's checkout.
+    - name: Read Core's commit
+      ansible.builtin.command: git rev-parse HEAD
+      args:
+        chdir: "{{ infra }}"
+      become_user: "{{ core_operator }}"
+      changed_when: false
+      check_mode: false
+      register: there
+
+    - name: Read edits made on Core
+      ansible.builtin.command: git status --porcelain
+      args:
+        chdir: "{{ infra }}"
+      environment:
+        GIT_OPTIONAL_LOCKS: "0"
+      become_user: "{{ core_operator }}"
+      changed_when: false
+      check_mode: false
+      register: edits
+
+    - name: Stop unless Core has the same files as this computer
+      ansible.builtin.assert:
+        that:
+          - here.stdout == there.stdout
+          - edits.stdout == ''
+        fail_msg: >-
+          This computer is at {{ here.stdout[:8] }}, Core at {{ there.stdout[:8] }}.
+          Core pulls master every 5 minutes. Edited on Core: {{ edits.stdout_lines }}.
+
+    - name: Deploy each app
+      ansible.builtin.include_tasks: tasks/app.yml
+      loop: "{{ app_names }}"
+      loop_control:
+        loop_var: app

@@ -15,10 +15,10 @@ straight from it.
 3. Core's `homelab-git-pull.timer` checks `origin/master` every 5 minutes,
    fast-forwards the checkout and runs `scripts/reconcile`, which deploys the
    apps listed in `config/auto-deploy-apps.txt` whose inputs changed. It sends
-   one ntfy message per merge pulled. Other apps deploy by hand:
-   `sudo scripts/deploy <app>`.
+   one ntfy message per merge pulled. Other apps deploy with
+   Ansible, after a preview: [`ansible/README.md`](ansible/README.md#core-apps).
 
-So merging is deploying. To deploy without waiting for the next tick, see
+So for the listed apps, merging is deploying. To deploy without waiting for the next tick, see
 "Deploy now" in [`hosts/core/systemd/README.md`](hosts/core/systemd/README.md).
 To pause deploys during risky host work, run
 `sudo systemctl stop homelab-git-pull.timer` and start it again afterwards.
@@ -41,7 +41,7 @@ not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 | `hosts/core/` | Firewall, Samba, Docker, apt sources, Tailscale services, systemd units |
 | `hosts/nexus/kopia-server-start` | Starts the Kopia repository server on Nexus |
 | `hosts/nexus/storage-dropout-watch/` | External-storage watcher on Nexus; see [`hosts/nexus/README.md`](hosts/nexus/README.md) |
-| `ansible/` | Trial: Nexus Homebrew and storage-watcher playbooks; see [`ansible/README.md`](ansible/README.md) |
+| `ansible/` | Core's system settings and apps, and a Nexus trial; see [`ansible/README.md`](ansible/README.md) |
 | `backups/` | Backup and restore payloads, restore runbooks and drill records |
 | `scripts/` | `deploy`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
 
