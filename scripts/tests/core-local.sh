@@ -135,7 +135,6 @@ grep -Fq 'SENTINEL_FILE="$DATA_MEDIA_DIR/.mount-ready"' "$ROOT/apps/immich/opera
 grep -Fq 'docker network inspect immich-ml' "$ROOT/apps/immich/operations/preflight"
 grep -Eq '^immich[[:space:]]+http://127\.0\.0\.1:3112$' "$ROOT/hosts/core/tailscale/services.tsv"
 grep -Eq '^immich[[:space:]]+daily[[:space:]]+loopback, public, page$' "$ROOT/config/surfaces.tsv"
-grep -Fqx photos "$ROOT/config/auto-deploy-apps.txt"
 for unit in homelab-backup homelab-kopia-backup homelab-kopia-verify-full kopia-core-snapshot; do
   grep -Fqx 'OnFailure=homelab-backup-onfailure@%n.service' \
     "$ROOT/hosts/core/systemd/$unit.service"

@@ -13,7 +13,7 @@ verified: 2026-08-11
 - Private URL: `https://lab.tailnet.example`
 - Tailscale service: `svc:lab`
 - Loopback listener: `127.0.0.1:3090`
-- Deployment: `/srv/homelab/infra/apps/lab` (`scripts/deploy lab`)
+- Deployment: `/srv/homelab/infra/apps/lab` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - State: none. Static site only; there is no `/srv/homelab/appdata/lab`.
 - Secrets: none.
 - Source image digest: `sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2` (`nginx:alpine`)
@@ -36,8 +36,9 @@ is the deployable artifact, `site/` is tracked in Git and this app has no
 
 ## Deploy
 
+Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
+
 ```bash
-scripts/deploy lab
 scripts/status --ps lab
 ```
 

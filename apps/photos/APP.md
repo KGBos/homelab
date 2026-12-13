@@ -14,8 +14,8 @@ verified: 2026-11-20
 - Tailscale service: `svc:photos`
 - Loopback listener: `127.0.0.1:2284`
 - Serve backend: `http://127.0.0.1:3129` via `infra/apps/service-gateway`
-- Family photo library (immich is the private collection). Auto-deploys (`config/auto-deploy-apps.txt`)
-- Deployment: `/srv/homelab/infra/apps/photos` (`scripts/deploy photos`)
+- Family photo library (immich is the private collection).
+- Deployment: `/srv/homelab/infra/apps/photos` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Managed media: `/srv/vault/photos/media`
 - PostgreSQL: `/srv/homelab/appdata/photos/postgres`
 - Remote Machine Learning: `https://mainframe.tailnet.example:8450` (RTX 2080 Ti on Mainframe, Docker-in-WSL2, Tailscale Serve)
