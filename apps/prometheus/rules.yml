@@ -23,7 +23,7 @@ groups:
         annotations:
           summary: '{{ $labels.instance }} {{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full'
       - alert: DiskMetricsMissing
-        expr: absent(node_filesystem_avail_bytes)
+        expr: up{job="node"} == 0
         for: 15m
         annotations:
           summary: 'No node_exporter data: the disk alerts are blind'
