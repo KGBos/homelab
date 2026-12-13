@@ -18,3 +18,8 @@ scrape_configs:
       - source_labels: [__name__, id, interface]
         regex: container_network_receive_bytes_total;/;enp0s6
         action: keep
+  # node_exporter (distro package) on both hosts, port 9100. Core is loopback because
+  # Prometheus runs on Core; liteflix-server is reached by its tailnet name.
+  - job_name: node
+    static_configs:
+      - targets: [127.0.0.1:9100, liteflix-server:9100]
