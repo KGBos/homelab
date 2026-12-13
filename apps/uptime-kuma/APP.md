@@ -15,7 +15,7 @@ verified: 2026-08-11
 - Loopback listener: `127.0.0.1:3002`
 - Serve backend: `http://127.0.0.1:3118` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/uptime-kuma`
-- Deployment: `/srv/homelab/infra/apps/uptime-kuma` (`scripts/deploy uptime-kuma`)
+- Deployment: `/srv/homelab/infra/apps/uptime-kuma` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Backups: `/srv/homelab/backups/uptime-kuma`
 - Source image digest: `sha256:3e24e96c89efff0e3a4b0698cbdd36c15ad3022371db57166e5588853002ee5c` (`louislam/uptime-kuma:2`)
 
@@ -101,16 +101,13 @@ ssh core 'cd /srv/homelab/infra/apps/uptime-kuma && sudo docker compose stop && 
 
 ## Deploy
 
-```bash
-scripts/deploy uptime-kuma
-# or: scripts/deploy uptime-kuma
-```
+Deploy with [Ansible](../../ansible/README.md#core-apps). An edit to
+`owned-monitors.txt` restarts Kuma once; run the seed below for it to take effect.
 
 Re-seed (stops briefly):
 
 ```bash
 scripts/seed-kuma
-# or: scripts/seed-kuma
 ```
 
 `scripts/seed-monitors.sh` inserts monitors whose name is missing, then

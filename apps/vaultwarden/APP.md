@@ -16,7 +16,7 @@ verified: 2026-08-10
 - Serve backend: `http://127.0.0.1:3120` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/vaultwarden`
 - Secrets: `/srv/homelab/secrets/vaultwarden/vaultwarden.env` (`ADMIN_TOKEN`)
-- Deployment: `/srv/homelab/infra/apps/vaultwarden` (`scripts/deploy vaultwarden`)
+- Deployment: `/srv/homelab/infra/apps/vaultwarden` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Backups: `/srv/homelab/backups/<stamp>/vaultwarden/`
 - Source image digest: `sha256:ebdfe70701c60ac0c28c697e787cea767d7972940b786037b29fe0d507f821e8` (`vaultwarden/server:1.37.1`)
 

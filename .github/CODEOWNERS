@@ -1,7 +1,7 @@
 # Changes under these paths wait for the owner's approval before they merge.
 # This is enforced only while the "Protect master" ruleset has
 # "Require review from Code Owners" turned on.
-# Merging deploys to Core, so keep anything that runs on a host or grants
+# Core pulls master, so keep anything that runs on a host or grants
 # access listed here. Routine app updates and documentation stay unowned.
 
 /.github/                                    @KGBos

@@ -17,7 +17,7 @@ verified: 2026-09-20
 - Machine learning: immich tries the URLs in order, set in Administration → Settings → Machine Learning (stored in the database, which overrides `IMMICH_MACHINE_LEARNING_URL`):
   1. `https://mainframe.tailnet.example:8450`, the GPU worker photos also uses (`immich-ml-photos` on Mainframe's WSL Docker). Set 2026-11-30; the earlier `http://<mainframe-ip>:3003` entry had been unreachable, so all ML ran on Core's CPU.
   2. `http://immich-machine-learning:3003`, the local CPU container on the internal `immich-ml` network, used while Mainframe sleeps.
-- Deployment: `/srv/homelab/infra/apps/immich` (`scripts/deploy immich`)
+- Deployment: `/srv/homelab/infra/apps/immich` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Managed media: `/srv/vault/private/photos`
 - PostgreSQL: `/srv/homelab/appdata/immich/postgres`
 - Machine-learning cache: `/srv/homelab/cache/immich`
