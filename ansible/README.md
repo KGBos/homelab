@@ -29,8 +29,8 @@ deploy when a change is merged, and `apps.yml` refuses them. Managed apps that
 are not in that list deploy only when someone runs this, after merging:
 
 ```sh
-ansible-playbook -i "$I" ansible/apps.yml -e apps=librespeed --check --diff
-ansible-playbook -i "$I" ansible/apps.yml -e apps=librespeed   # only after approval
+ansible-playbook -i "$I" ansible/apps.yml -e apps=mealie,homebox --check --diff
+ansible-playbook -i "$I" ansible/apps.yml -e apps=mealie,homebox   # only after approval
 ```
 
 - Needs the `community.docker` collection, which the full `ansible` package includes.

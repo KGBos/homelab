@@ -10,8 +10,8 @@
     records: /srv/homelab/runtime/deployments
     config: "{{ playbook_dir }}/../config"
     app_names: "{{ (apps | default('')).split(',') | map('trim') | select | list }}"
-    managed: "{{ lookup('file', config ~ '/managed-apps.txt').splitlines() | map('trim') }}"
-    automatic: "{{ lookup('file', config ~ '/auto-deploy-apps.txt').splitlines() | map('trim') }}"
+    managed: "{{ lookup('file', config ~ '/managed-apps.txt').splitlines() | map('regex_replace', '#.*', '') | map('trim') | select | list }}"
+    automatic: "{{ lookup('file', config ~ '/auto-deploy-apps.txt').splitlines() | map('regex_replace', '#.*', '') | map('trim') | select | list }}"
   tasks:
     - name: Check the app names
       ansible.builtin.assert:

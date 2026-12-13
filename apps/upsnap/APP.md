@@ -15,7 +15,7 @@ verified: 2026-08-10
 - Loopback listener: `127.0.0.1:8095`
 - Serve backend: `http://127.0.0.1:3117` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/upsnap`
-- Deployment: `/srv/homelab/infra/apps/upsnap` (`scripts/deploy upsnap`)
+- Deployment: `/srv/homelab/infra/apps/upsnap` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Scan range: `10.0.0.0/22`
 
 ## Backup

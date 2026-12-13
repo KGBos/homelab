@@ -16,7 +16,7 @@ verified: 2026-11-28
 - Serve backend: `http://127.0.0.1:9925` (direct service route)
 - State: `/srv/homelab/appdata/mealie` (SQLite database, recipe images, and
   Mealie's own backup archives, mapped to `/app/data`)
-- Deployment: `/srv/homelab/infra/apps/mealie` (`scripts/deploy mealie`)
+- Deployment: `/srv/homelab/infra/apps/mealie` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Secrets: none. Mealie uses its built-in password login; credentials are never
   stored in Git.
 - Source image digest: `sha256:6066c29eca95a6cac640ecadf734799522f3b646ee4a714e0d13ce795d989ba2`
@@ -75,4 +75,4 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://mealie.tailnet.example/api/ap
 
 Verified 2026-11-28: deployed on Core, `svc:mealie` defined and advertised
 (`scripts/serve status mealie` ONLINE, HTTPS 200), and the default first-account
-password changed. Auto-deploys from master since then.
+password changed.

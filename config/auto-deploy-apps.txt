@@ -1,24 +1,11 @@
 # Managed applications approved for automatic deployment after a clean fast-forward.
 # Deploys take no backup of their own; stateful data is protected by the nightly
 # backup and Kopia snapshots (see backups/RESTORE.md).
-actual-budget
-beszel
-home-assistant
 homepage
-homebox
-homebox-companion
 immich
 lab
-mealie
-openspeedtest
-paperless
 photos
 pihole
-qbittorrent
-scrutiny
 service-gateway
-speedtest-tracker
-stirling-pdf
-upsnap
 uptime-kuma
 vaultwarden

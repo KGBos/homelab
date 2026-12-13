@@ -16,7 +16,7 @@ verified: 2026-08-11
 - Serve backend: `http://127.0.0.1:3122` via `infra/apps/service-gateway`
 - State: `/srv/homelab/appdata/homebox` (`homebox.db` plus attachments)
 - Secrets: `/srv/homelab/secrets/homebox/homebox.env` (`HBOX_AUTH_API_KEY_PEPPER`); agent API key at `/srv/homelab/secrets/homebox/agent.env` (`HOMEBOX_API_KEY`, not mounted by Compose)
-- Deployment: `/srv/homelab/infra/apps/homebox` (`scripts/deploy homebox`)
+- Deployment: `/srv/homelab/infra/apps/homebox` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source image digest: `sha256:b1ad7e3c63f732a5f6daa466e8116be4f545b3b120383a64dcb62beb00a660cc` (`sysadminsmedia/homebox:0.26.2`)
 
 ## Storage contract

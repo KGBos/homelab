@@ -25,7 +25,7 @@ verified: 2026-08-24
   [hosts/core/tailscale/FUNNEL-CAPABILITY-REMOVAL.md](../../hosts/core/tailscale/FUNNEL-CAPABILITY-REMOVAL.md).
 - State: `/srv/homelab/appdata/home-assistant` (`configuration.yaml`, `home-assistant_v2.db`, storage registry)
 - Secrets: none (secrets managed via Home Assistant internal `secrets.yaml` inside `/srv/homelab/appdata/home-assistant`)
-- Deployment: `/srv/homelab/infra/apps/home-assistant` (`scripts/deploy home-assistant`)
+- Deployment: `/srv/homelab/infra/apps/home-assistant` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source image digest: `ghcr.io/home-assistant/home-assistant:2026.8.0`
 
 ## Storage contract

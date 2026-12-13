@@ -15,7 +15,7 @@ verified: pending
 - Loopback listener: `127.0.0.1:8084`
 - Serve backend: `http://127.0.0.1:8084`
 - State: `/srv/homelab/appdata/scrutiny`
-- Deployment: `/srv/homelab/infra/apps/scrutiny` (`scripts/deploy scrutiny`)
+- Deployment: `/srv/homelab/infra/apps/scrutiny` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Source image: `ghcr.io/analogj/scrutiny@sha256:18689773150d6b8b53c94a435f40f7b6e946fd4a6d40b44c64fa2154a5b38941`
 
 ## Purpose
@@ -37,8 +37,9 @@ health and temperature data for operator inspection.
 
 ## Deploy
 
+Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
+
 ```bash
-scripts/deploy scrutiny
 scripts/status --ps scrutiny
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8084/
 ```
