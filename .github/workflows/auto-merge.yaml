@@ -3,7 +3,8 @@ name: Auto-merge
 # Turns on GitHub auto-merge for every non-draft PR from this repository
 # (including Dependabot). The PR still merges only once the Protect master
 # ruleset is satisfied: one approval, `test` green, threads resolved.
-# Merging deploys: Core's homelab-git-pull.timer pulls master within 5 minutes.
+# Core's homelab-git-pull.timer pulls master within 5 minutes. Apps change only
+# when Ansible runs (ansible/README.md#core-apps).
 
 on:
   pull_request:

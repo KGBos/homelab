@@ -22,11 +22,10 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
 
 ## Core: apps
 
-[`apps.yml`](apps.yml) deploys apps from Core's checkout of `master`. It is
-replacing `scripts/deploy`, one group of apps at a time. An app belongs to one
-of them: apps listed in [`auto-deploy-apps.txt`](../config/auto-deploy-apps.txt)
-deploy when a change is merged, and `apps.yml` refuses them. Managed apps that
-are not in that list deploy only when someone runs this, after merging:
+[`apps.yml`](apps.yml) deploys apps from Core's checkout of `master`. Merging
+changes only the checkout; an app changes when someone runs this afterwards.
+`scripts/reconcile --check` on Core lists apps with merged changes that are not
+deployed yet:
 
 ```sh
 ansible-playbook -i "$I" ansible/apps.yml -e apps=mealie,homebox --check --diff

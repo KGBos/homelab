@@ -1,6 +1,3 @@
-# Managed applications approved for automatic deployment after a clean fast-forward.
-# Deploys take no backup of their own; stateful data is protected by the nightly
-# backup and Kopia snapshots (see backups/RESTORE.md).
-immich
-uptime-kuma
-vaultwarden
+# Apps that merging installs on Core by itself: none. Ansible deploys every app,
+# after a preview (ansible/README.md#core-apps). scripts/reconcile still reads
+# this file.

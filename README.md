@@ -13,14 +13,14 @@ straight from it.
    backups, workflows) also need the owner's approval, enforced by the
    "Require review from Code Owners" rule on `master`.
 3. Core's `homelab-git-pull.timer` checks `origin/master` every 5 minutes,
-   fast-forwards the checkout and runs `scripts/reconcile`, which deploys the
-   apps listed in `config/auto-deploy-apps.txt` whose inputs changed. It sends
-   one ntfy message per merge pulled. Other apps deploy with
-   Ansible, after a preview: [`ansible/README.md`](ansible/README.md#core-apps).
+   fast-forwards the checkout and sends one ntfy message per merge pulled.
+4. Apps deploy with Ansible, after a preview:
+   [`ansible/README.md`](ansible/README.md#core-apps). Merging alone does not
+   change a running app.
 
-So for the listed apps, merging is deploying. To deploy without waiting for the next tick, see
+To update Core's checkout without waiting for the next tick, see
 "Deploy now" in [`hosts/core/systemd/README.md`](hosts/core/systemd/README.md).
-To pause deploys during risky host work, run
+To stop Core pulling merges during risky host work, run
 `sudo systemctl stop homelab-git-pull.timer` and start it again afterwards.
 
 `unattended-upgrades` on Core covers Debian and Tailscale updates once the
@@ -30,14 +30,14 @@ host-maintenance code was removed
 ([#61](https://github.com/KGBos/homelab/issues/61)) and remains in Git history.
 
 Data safety comes from the nightly Kopia snapshots to Nexus and restore tests,
-not from deploys. Before a risky merge, run `scripts/backup run` by hand.
+not from deploys. Before a risky update, run `scripts/backup run` by hand.
 
 ## Layout
 
 | Path | What it holds |
 | --- | --- |
 | `apps/<app>/` | `compose.yaml`, config and `APP.md` (the app's contract) |
-| `config/` | App rosters: managed, auto-deploy, stateful, retired; dashboard/monitor intent; Kopia vault sources |
+| `config/` | App rosters: managed, stateful, retired; dashboard/monitor intent; Kopia vault sources |
 | `hosts/core/` | Firewall, Samba, Docker, apt sources, Tailscale services, systemd units |
 | `hosts/nexus/kopia-server-start` | Starts the Kopia repository server on Nexus |
 | `hosts/nexus/storage-dropout-watch/` | External-storage watcher on Nexus; see [`hosts/nexus/README.md`](hosts/nexus/README.md) |
@@ -50,7 +50,6 @@ not from deploys. Before a risky merge, run `scripts/backup run` by hand.
 ```bash
 scripts/status                       # health of every managed app
 scripts/reconcile --check            # does Core match the repo?
-sudo scripts/deploy <app>            # deploy one app
 scripts/rollback <app> --to <commit> # roll one app back
 scripts/backup status                # newest backup stamp
 ```
