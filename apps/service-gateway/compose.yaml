@@ -8,6 +8,7 @@ services:
     # Host network is required: app backends bind 127.0.0.1 only and are
     # unreachable from a bridge network / host-gateway path.
     network_mode: host
+    command: [nginx, -c, /etc/nginx/gateway/nginx.conf, -g, "daemon off;"]
     volumes:
       - type: bind
         source: /srv/homelab/site/tailnet.conf
@@ -15,9 +16,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
-      - ./nginx/proxy_params.conf:/etc/nginx/proxy_params.conf:ro
+      # The folder, not its files: a container keeps the old copy of a single
+      # mounted file after Git replaces it, so a reload would miss the edit.
+      - ./nginx:/etc/nginx/gateway:ro
       - ./html:/usr/share/nginx/html:ro
       - /srv/homelab/appdata/service-gateway/logs:/var/log/service-usage:rw
     security_opt:

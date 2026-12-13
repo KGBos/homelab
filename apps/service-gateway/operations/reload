@@ -4,6 +4,6 @@ set -euo pipefail
 
 container_id="$(sudo -n docker ps -q --filter "name=^service-gateway$")"
 if [[ -n "$container_id" ]]; then
-  sudo -n docker exec service-gateway nginx -t
-  sudo -n docker exec service-gateway nginx -s reload
+  sudo -n docker exec service-gateway nginx -t -c /etc/nginx/gateway/nginx.conf
+  sudo -n docker exec service-gateway nginx -s reload -c /etc/nginx/gateway/nginx.conf
 fi

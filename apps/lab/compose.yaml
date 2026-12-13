@@ -15,7 +15,9 @@ services:
         bind:
           create_host_path: false
       - ./site:/usr/share/nginx/html:ro
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # The folder, not the file: a container keeps the old copy of a single
+      # mounted file after Git replaces it, so a reload would miss the edit.
+      - ./nginx:/etc/nginx/conf.d:ro
     security_opt:
       - no-new-privileges:true
     healthcheck:
