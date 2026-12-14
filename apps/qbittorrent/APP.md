@@ -117,11 +117,11 @@ defect is the single symlink member, not the size) holding no live
 
 The deploy plan therefore **materializes** the real directory first and keeps
 the alias source untouched as rollback material. The app's container must not be
-running while its appdata path is replaced (`scripts/stop qbittorrent`, or
-`sudo docker stop qbittorrent` when the container exists):
+running while its appdata path is replaced (skip the first
+command if the container does not exist):
 
 ```bash
-scripts/stop qbittorrent                                            # container stopped (skip if it never deployed)
+sudo docker stop qbittorrent
 sudo test -d /srv/homelab/appdata/servarr/qbittorrent          # preserved rollback source must exist
 sudo rm -f /srv/homelab/appdata/qbittorrent                    # legacy symlink only, never its target
 sudo install -d -m 0750 -o operator -g operator /srv/homelab/appdata/qbittorrent
@@ -160,7 +160,7 @@ archive holds no live `config/qBittorrent.conf`. Live
 `data/BT_backup/*.torrent` members are counted when present; zero torrents is
 allowed because the 14-day rotation can empty the client. A symlink-only or
 truncated artifact that lacks the live config can never satisfy the backup
-check (issue #191). This app is listed in `config/stateful-apps.txt`.
+check (issue #191).
 
 Restore:
 
@@ -278,7 +278,7 @@ These are outside Compose and must hold for connectable seeding:
 2. **Tailscale Service**: confirm the live definition/advertisement state at
    deploy time, then follow the [Tailscale Services guide](https://github.com/KGBos/homelab-infra/blob/master/docs/agents/operations.md#tailscale-services)
    order. `svc:qbittorrent` may already be defined from before the retirement, or
-   absent because `scripts/retire servarr --apply` **drained and cleared** the media
+   absent because retiring Servarr **drained and cleared** the media
    Services (see
    [apps/servarr/RETIREMENT.md](https://github.com/KGBos/homelab-infra/blob/master/apps/servarr/RETIREMENT.md)); do not assume
    either.
@@ -310,7 +310,7 @@ operate on a real directory — see
 Then deploy with Ansible and check:
 
 ```bash
-scripts/status --ps qbittorrent
+sudo docker ps -a --filter label=com.docker.compose.project=qbittorrent
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8180/
 stamp="$(sudo ls -1d /srv/homelab/backups/automated/2* | sort | tail -1)"
 sudo tar -tzf "$stamp/qbittorrent-state.tar.gz" | grep -c 'config/qBittorrent\.conf$'

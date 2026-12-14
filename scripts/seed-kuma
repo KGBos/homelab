@@ -3,10 +3,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck source=lib/ui.sh
-source "$ROOT/scripts/lib/ui.sh"
-# shellcheck source=lib/lock.sh
-source "$ROOT/scripts/lib/lock.sh"
 
 APP_DIR="${HL_KUMA_DIR:-$ROOT/apps/uptime-kuma}"
 DB="${HL_KUMA_DB:-/srv/homelab/appdata/uptime-kuma/kuma.db}"
@@ -48,16 +44,11 @@ fi
 
 [[ -f "$DB" ]] || { echo "Missing Kuma DB: $DB" >&2; exit 1; }
 
-# The container is stopped while the SQLite DB is rewritten, so serialize it
-# with all Core-local mutations through the shared lock.
-lock_rc=0
-hl_acquire_mutator_lock || lock_rc=$?
-if [[ "$lock_rc" -ne 0 ]]; then
-  hl_report_mutator_lock_failure "$lock_rc"
-  exit "$lock_rc"
-fi
+# One run at a time: the container is stopped while its database is rewritten.
+exec 9<"$0"
+flock -n 9 || { echo "seed-kuma is already running" >&2; exit 75; }
 
-hl_ohai "Seeding Uptime Kuma"
+echo "==> Seeding Uptime Kuma"
 started=0
 cleanup() {
   local rc=$?
@@ -65,20 +56,20 @@ cleanup() {
     exit "$rc"
   fi
   started=1
-  hl_ohai "Starting uptime-kuma"
+  echo "==> Starting uptime-kuma"
   if ! compose up -d; then
-    hl_onoe "failed to restart uptime-kuma; it is STOPPED and monitoring is dark."
-    hl_onoe "recover with: sudo docker compose --project-directory '$APP_DIR' -f '$APP_DIR/compose.yaml' up -d"
+    echo "Error: failed to restart uptime-kuma; it is STOPPED and monitoring is dark." >&2
+    echo "Error: recover with: sudo docker compose --project-directory '$APP_DIR' -f '$APP_DIR/compose.yaml' up -d" >&2
     rc=1
   fi
   exit "$rc"
 }
 trap cleanup EXIT
 
-hl_ohai "Stopping uptime-kuma"
+echo "==> Stopping uptime-kuma"
 compose stop
 "$APP_DIR/scripts/seed-monitors.sh" "$DB"
 "$APP_DIR/scripts/seed-docker-host.sh" "$DB"
 "$APP_DIR/scripts/seed-status-page.sh" "$DB"
 sudo -n "$APP_DIR/scripts/seed-notifications.sh" "$DB"
-hl_pretty_installed "uptime-kuma seeds"
+echo "uptime-kuma seeds installed"

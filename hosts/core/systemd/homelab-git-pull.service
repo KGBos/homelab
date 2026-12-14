@@ -9,8 +9,7 @@ Type=oneshot
 # Override User and Group in a local drop-in if the checkout uses another account.
 User=operator
 Group=operator
-# Fast-forward only. Auto-deploy is a separate drop-in:
-# homelab-git-pull.auto-deploy.conf → /etc/systemd/system/homelab-git-pull.service.d/
+# Updates the checkout only. Ansible deploys apps and system settings.
 ExecStart=/srv/homelab/infra/hosts/core/systemd/homelab-git-pull
 NoNewPrivileges=true
 PrivateTmp=true

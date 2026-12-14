@@ -55,7 +55,7 @@ contract and the Tailscale DNS nameserver together.
 The nightly backup writes `pihole-appdata.tar.gz` into its stamp. Deploys take
 no snapshot; `apps/pihole/operations/backup` writes one on demand to
 `/srv/homelab/backups/pihole/<stamp>-pihole-appdata.tar.gz` (plus `.sha256`)
-and runs before `scripts/retire`. Its members extract straight into
+(run it before removing the app). Its members extract straight into
 `/srv/homelab/appdata`.
 
 FTL writes `pihole-FTL.db` in WAL mode continuously and `gravity.db` is

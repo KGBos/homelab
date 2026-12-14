@@ -9,7 +9,6 @@
     units: /etc/systemd/system
     overrides:
       - { src: systemd/docker.service.d/override.conf, dest: docker.service.d/override.conf }
-      - { src: systemd/homelab-git-pull.auto-deploy.conf, dest: homelab-git-pull.service.d/auto-deploy.conf }
       - src: systemd/homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
         dest: homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
       - { src: samba/smbd.service.d/override.conf, dest: smbd.service.d/override.conf }
@@ -55,6 +54,17 @@
       loop: "{{ overrides }}"
       loop_control:
         label: "{{ item.dest }}"
+      notify: Reload systemd
+
+    # The old hl tool, and the override that let a merge deploy apps.
+    - name: Remove what Git no longer installs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ units }}/homelab-git-pull.service.d"
+        - /usr/local/bin/hl
+        - /usr/local/bin/hl.bak-20261025
       notify: Reload systemd
 
     - name: Package update settings

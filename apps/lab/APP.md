@@ -39,7 +39,7 @@ is the deployable artifact, `site/` is tracked in Git and this app has no
 Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
 
 ```bash
-scripts/status --ps lab
+sudo docker ps -a --filter label=com.docker.compose.project=lab
 ```
 
 ## Advertise (Core)
@@ -67,8 +67,4 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://lab.tailnet.example/
 
 ## Rollback
 
-Static content with no state, so rollback is a Git operation:
-
-```bash
-scripts/rollback lab --to <commit>
-```
+Static content with no state: revert the PR and deploy again.

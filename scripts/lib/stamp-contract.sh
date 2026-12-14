@@ -1,9 +1,8 @@
 # Complete-stamp contract (issue #527).
 #
 # backups/required-artifacts.txt is the repository-owned list of artifacts every
-# finished stamp must hold. verify-backup.sh and scripts/deploy both call
-# stamp_contract_has_required_artifacts so reuse cannot invent a weaker
-# completeness check than verify-backup.
+# finished stamp must hold. verify-backup.sh checks it with
+# stamp_contract_has_required_artifacts.
 #
 # Test helpers below materialize those artifacts so a fixture that is meant to
 # verify is not rejected by the independent contract check for the wrong reason.

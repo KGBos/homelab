@@ -1,5 +1,5 @@
 # Shared loader for apps/uptime-kuma/owned-monitors.txt.
-# Sourced by seed-monitors.sh and scripts/reconcile. Do not execute directly.
+# Sourced by seed-monitors.sh. Do not execute directly.
 # Bash 3.2 compatible: no associative arrays or namerefs.
 
 kuma_trim() {
