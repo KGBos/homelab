@@ -2,7 +2,7 @@
 listen: 127.0.0.1:9997
 data: /srv/homelab/appdata/garm
 backup: garm.db
-verify: curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:9997/api/v1/controller-info
+verify: test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:9997/api/v1/controller-info)" = 401
 -->
 
 # GARM (Core runner control plane)
