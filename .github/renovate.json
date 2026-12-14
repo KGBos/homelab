@@ -1,0 +1,45 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Replaces .github/dependabot.yml: same ecosystems, schedule, grouping and Postgres rule.",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "docker-compose"
+  ],
+  "timezone": "Etc/UTC",
+  "schedule": [
+    "* 0-5 * * 1"
+  ],
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 15,
+  "packageRules": [
+    {
+      "description": "App images are written as name:tag@sha256:... Minor, patch and digest refreshes of a moving tag (such as openspeedtest's latest) arrive as one grouped PR. Each major gets its own PR so it can be reviewed, and backed up first with scripts/backup run, before merge.",
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "app-images",
+      "groupSlug": "app-images"
+    },
+    {
+      "description": "A Postgres major can't open the previous major's data directory (photos went down on 2026-11-29 when 14 -> 16 merged). Moving a database to a new major is a manual dump-and-restore, so Renovate never offers one.",
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchPackageNames": [
+        "/(^|/)postgres$/"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    }
+  ]
+}
