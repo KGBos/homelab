@@ -356,8 +356,8 @@ set -e
 [[ "$photos_err_code" -ne 0 ]]
 grep -Fq 'could not safely determine Photos PostgreSQL deployment state' <<<"$photos_err_out"
 
-# Documenso (#469): the guard lets the first `scripts/deploy documenso` take its
-# pre-deploy backup before the db container exists, then dumps once it runs.
+# Documenso (#469): the guard skips the dump before the db container exists, then
+# dumps once it runs.
 documenso_guard_src="$(sed -n '/if has_running_compose_container documenso db;/,/fi/p' "$BACKUP")"
 [[ -n "$documenso_guard_src" ]]
 documenso_args="$(

@@ -1,3 +1,0 @@
-# Apps that merging installs on Core by itself: none. Ansible deploys every app,
-# after a preview (ansible/README.md#core-apps). scripts/reconcile still reads
-# this file.

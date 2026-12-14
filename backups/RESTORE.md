@@ -209,8 +209,7 @@ Compare against the stamp's `host-config/systemd/` to catch anything the
 worktree is missing. A `WARN unit tracked in Git but not installed` line in the
 backup log means the reverse drift.
 
-Restore deployment metadata so `scripts/status`, `scripts/diff`, and `scripts/rollback` have a
-baseline to compare against:
+Restore the deployment records, which Ansible compares against:
 
 ```bash
 sudo tar -C /srv/homelab -xzf "$STAMP/deployment-metadata.tar.gz"
@@ -353,8 +352,9 @@ is a different, historical artifact.
 
 ### PostgreSQL
 
-PostgreSQL databases are restored into their own running container. Start the app
-first so the server exists, then restore, then restart the app.
+PostgreSQL databases are restored into their own running container. Deploy the
+app with [Ansible](../ansible/README.md#core-apps) first, which creates an empty
+database, then restore and restart it on Core.
 
 | App | Compose project / service | User | Database | Dump |
 | --- | --- | --- | --- | --- |
@@ -367,13 +367,12 @@ first so the server exists, then restore, then restart the app.
 | Documenso | `documenso` / `db` | `documenso` | `documenso` | `documenso-postgres.dump` |
 
 ```bash
-scripts/deploy immich                     # creates an empty database
 CID=$(sudo docker ps -q \
   --filter label=com.docker.compose.project=immich \
   --filter label=com.docker.compose.service=database)
 sudo docker exec -i "$CID" pg_restore -U postgres -d immich --clean --if-exists \
   < "$STAMP/immich-postgres.dump"
-scripts/deploy immich                     # restart against restored data
+sudo docker compose --project-directory /srv/homelab/infra/apps/immich restart
 ```
 
 Repeat for `ai-routing`, `dograh`, `paperless`, `paperclip`, `photos`, and `documenso` with the row values above. Each dump has a
@@ -382,13 +381,14 @@ with that image if the current pin has moved.
 
 ## 7. Deploy and re-advertise
 
+From another computer:
+
 ```bash
-scripts/deploy --all
-scripts/status --ps
+ansible-playbook -i "$I" ansible/apps.yml -e apps=all
 ```
 
-Serve configuration is per-host and does not come back with the files. From
-another computer, add every row in
+Serve configuration is per-host and does not come back with the files. Add every
+row in
 [services.tsv](../hosts/core/tailscale/services.tsv), then confirm in the admin
 console that the tailnet approved this host
 ([how](../ansible/README.md#core-tailscale-services)):
@@ -408,7 +408,7 @@ second `--set-path=/api/v1` endpoint; see
 
 No step above creates `/etc/beszel-agent/{key,token}`, so a rebuilt Core comes
 up with `beszel-agent.service` installed but with no credential to authenticate
-with. The Hub is serving after `scripts/deploy --all`, and its database and
+with. The Hub is serving once every app is deployed, and its database and
 `beszel.env` came back in steps 6 and 3, so the `core` system record already
 exists and only the agent's pair is missing.
 
@@ -512,21 +512,21 @@ that record. See [apps/beszel/APP.md](../apps/beszel/APP.md).
 
 The restore is not done because containers are running.
 
-1. `scripts/status` — every managed app `HEALTHY`, `CONFIG` `MATCH`.
+1. `ansible/apps.yml -e apps=all --check` changes nothing, and `sudo docker ps -a`
+   shows every container up and none unhealthy.
 2. `ansible/tailscale.yml --check` changes nothing, and each web service in
    `services.tsv` opens at `https://<name>.<tailnet>/`.
-3. `scripts/reconcile --prune` — no stale or unmanaged resources (read-only preview).
-4. Each app's `verify:` command from its `APP.md` contract block passes.
-5. Log in to Open WebUI and Immich as a real user and confirm your own data is
+3. Each app's `verify:` command from its `APP.md` contract block passes.
+4. Log in to Open WebUI and Immich as a real user and confirm your own data is
    present — account and history counts, not just an HTTP 200.
-6. `sudo systemctl list-timers 'homelab*'` — backup and mirror timers armed.
-7. Run one backup and verify it, so the rebuilt host is protected:
+5. `sudo systemctl list-timers 'homelab*'` — backup and mirror timers armed.
+6. Run one backup and verify it, so the rebuilt host is protected:
    `scripts/backup run && scripts/backup verify`.
-8. The Core Beszel agent reports in: the Hub lists `core` at `<core-lan-ip>` with
+7. The Core Beszel agent reports in: the Hub lists `core` at `<core-lan-ip>` with
    fresh telemetry. `/etc/beszel-agent/{key,token}` is the one credential the
    stamp cannot carry, so an agent left unenrolled is the silent failure this
    step exists to catch ([step 7](#re-enrol-the-core-beszel-agent)).
-9. Record the outcome in [DRILLS.md](./DRILLS.md).
+8. Record the outcome in [DRILLS.md](./DRILLS.md).
 
 ## Partial recovery
 
@@ -536,7 +536,7 @@ Most incidents are not a dead host.
 | --- | --- |
 | One app's data is corrupt | Restore only that app's section from step 6. No host rebuild. |
 | One Arr / companion DB is corrupt | Retired with the media stack ([Decision 0007](https://github.com/KGBos/homelab-infra/blob/master/docs/architecture/decisions/0007-retire-core-servarr.md)); no in-tree restore path. Reconstruct from Git history and the tombstones if ever needed. |
-| A bad deploy | `scripts/rollback <app> --to <commit>`; `scripts/diff <app>` first to see what moved. |
-| A config change you have not deployed | `scripts/diff` shows worktree versus last deployed snapshot. |
-| Secrets lost but host healthy | Step 3 only, then `scripts/deploy --all`. |
+| A bad deploy | Revert its PR and deploy the app again with Ansible. |
+| A config change you have not deployed | `ansible/apps.yml -e apps=all --check` lists it. |
+| Secrets lost but host healthy | Step 3 only, then `sudo docker compose up -d --force-recreate` in each app's folder. |
 | Verifying backups without touching production | `scripts/backup verify`, `scripts/backup restore-test <app>`, and `verify-backup.sh --restore-postgres`, which use fresh SQLite targets or throwaway, network-isolated PostgreSQL containers. |

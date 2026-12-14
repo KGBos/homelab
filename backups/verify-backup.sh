@@ -72,7 +72,7 @@ is_unsafe_relative_path() { stamp_contract_is_unsafe_relative_path "$1"; }
 # agrees with itself. backups/required-artifacts.txt is owned by the repository,
 # not by the stamp, and names the artifacts every complete stamp must hold
 # regardless of which apps are deployed. This check is read-only. The validator
-# lives in scripts/lib/stamp-contract.sh so deploy reuse cannot drift from it.
+# lives in scripts/lib/stamp-contract.sh.
 REQUIRED_ARTIFACTS_FILE="${REQUIRED_ARTIFACTS_FILE:-$(dirname "${BASH_SOURCE[0]}")/required-artifacts.txt}"
 stamp_contract_has_required_artifacts "$STAMP_DIR" "$REQUIRED_ARTIFACTS_FILE" || exit 1
 contract_required="$STAMP_CONTRACT_REQUIRED_COUNT"

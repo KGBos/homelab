@@ -45,15 +45,15 @@ ComfyUI, Speaches, SwarmUI) with siteMonitor dots. Daily front door is Lab
   The retired Servarr/Decypharr widget credentials were removed with the media
   stack (decision 0007).
 
-Because desired state is Git and runtime state is regenerable, this app is not
-listed in `config/stateful-apps.txt` and declares `backup: none`.
+Because desired state is Git and runtime state is regenerable, this app
+declares `backup: none`.
 
 ## Deploy
 
 Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
 
 ```bash
-scripts/status --ps homepage
+sudo docker ps -a --filter label=com.docker.compose.project=homepage
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3003/
 ```
 

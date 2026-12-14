@@ -29,7 +29,7 @@ health and temperature data for operator inspection.
 - `/srv/homelab/appdata/scrutiny/config` is mounted at `/opt/scrutiny/config`.
 - `/srv/homelab/appdata/scrutiny/influxdb` is mounted at `/opt/scrutiny/influxdb`.
 - The history is operational telemetry rather than irreplaceable user data, so
-  this app is not gated by `config/stateful-apps.txt` and declares `backup: none`.
+  this app declares `backup: none`.
 - `/run/udev` is mounted read-only so the collector can discover device metadata.
 - The container receives read/write device-cgroup permission for block devices
   plus `SYS_RAWIO`; `/dev` itself is mounted read-only. This permits `smartctl`
@@ -40,7 +40,7 @@ health and temperature data for operator inspection.
 Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
 
 ```bash
-scripts/status --ps scrutiny
+sudo docker ps -a --filter label=com.docker.compose.project=scrutiny
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8084/
 ```
 

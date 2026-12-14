@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ansible/apps.yml parses, and refuses apps that merging still deploys, apps
-# that are not managed, and an empty list, before it contacts Core.
+# ansible/apps.yml parses, and refuses apps that are not managed and an empty
+# list, before it contacts Core.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -20,8 +20,7 @@ play --syntax-check >/dev/null || fail "apps.yml does not parse"
 # apps.yml includes the per-app steps only at run time, so parse them here.
 printf -- '- hosts: core\n  tasks:\n    - import_tasks: %s/ansible/tasks/app.yml\n' "$ROOT" >"$TMP/app.yml"
 ansible-playbook -i ansible/inventory.example.yml "$TMP/app.yml" --syntax-check >/dev/null || fail "tasks/app.yml does not parse"
-automatic="$(sed '/^#/d; /^$/d; q' config/auto-deploy-apps.txt)"
-for apps in ${automatic:+"$automatic"} "not-an-app" ""; do
+for apps in "not-an-app" "all,not-an-app" ""; do
   if out="$(play -e "apps=$apps")"; then fail "accepted apps='$apps'"; fi
   grep -q 'Pass -e apps=NAME' <<<"$out" || fail "apps='$apps' failed for another reason: $out"
 done

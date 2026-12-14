@@ -20,7 +20,7 @@ not part of the repository baseline.
 | `kopia-core-snapshot.service` / `.timer` | Scheduled Core appdata, newest stamp recovery set (dumps, encrypted secrets, Git bundle, host config) and Porkbun env snapshot (restore undrilled) | Failure-paged / every 12h |
 | `kopia-vault-snapshot@.service` + `kopia-vault-<source>.timer` (one per source) | Per-source Kopia snapshots of the Core vault (`/srv/vault`), one instance per source in `config/kopia-vault-sources.tsv`, each gated on the vault mount | Failure-paged + hourly per-source freshness watch / one timer per source, staggered 12 h across Sun 05:30–Thu 05:30 (`Persistent=true`) |
 | `kopia-vault-retry@.service` / `.timer` (one per source) | Re-run one failed vault snapshot after 30 min, at most three attempts, so a missing device does not wait a week; armed by the snapshot unit's `OnFailure=` | Per failure / one shot at 30 min |
-| `homelab-git-pull.service` / `.timer` | Fast-forward a clean Core tree to `origin/master`; with auto-deploy, sends one ntfy message per merge pulled ("Apps changed: none" for docs-only merges). Fails closed and pages ntfy if dirty worktree freezes deployment or root files present; auto-deploy retries are capped at 3 per commit, then page once | One-shot / every 5m (OnFailure paged) |
+| `homelab-git-pull.service` / `.timer` | Fast-forward a clean Core tree to `origin/master`; installs nothing. Pages ntfy if local edits keep blocking it or a file it cannot write appears | One-shot / every 5m (OnFailure paged) |
 | `btrfs-scrub-data.timer` | Weekly Btrfs scrub of the `/srv/data` (Glyph) media filesystem | Weekly Sun 02:00 (`Persistent=true`) |
 | `btrfs-scrub-vault.timer` | Monthly Btrfs scrub of the `/srv/vault` (ProBox) vault filesystem | Monthly on the 1st at 04:00 (`Persistent=true`) |
 | `btrfs-scrub@.service` | Run one scrub, then print its status; fail the unit so the handler pages | `OnFailure=` of itself, started by the two timers |
@@ -162,8 +162,7 @@ enforced separately via `create_host_path: false` in `compose.yaml` (preventing 
 root-filesystem directory generation and container launch when unmounted) and mount
 assertions in preflight. Do not recreate retired Helix SMB units.
 The Servarr stack retired on 2026-09-21 (decision 0007); its
-`homelab-servarr*` units are gone from the repository. A live host keeps them
-until `scripts/retire servarr --apply` disables them and records tombstone evidence.
+`homelab-servarr*` units are gone from the repository.
 
 The executable `homelab-git-pull`, the backup
 freshness helpers, and the Kopia payload scripts in `backups/` run in place from the worktree and need
@@ -381,9 +380,7 @@ Enable `homelab-kopia-backup.timer` only after the activation gate passes, and
 `homelab-kopia-freshness.timer` together with it so paired points are monitored
 from the first scheduled run. Enable `homelab-kopia-verify-full.timer` with
 them: until it has recorded a full verification, the nightly expiry gate refuses
-to expire (safe, but retention stalls and the nightly job pages). Auto-deploy remains
-opt-in through its separately installed drop-in; Markdown and tests are
-sync-only and never deploy applications.
+to expire (safe, but retention stalls and the nightly job pages).
 
 `kopia-vault-snapshot@.service` runs the tracked
 `backups/kopia-vault-snapshot.sh`; an older host may still carry an untracked
@@ -397,33 +394,11 @@ sudo rm -f /usr/local/bin/kopia-vault-snapshot.sh
 ## Independence and quarantine
 
 Git pull never merges divergent histories or touches a dirty tree. An
-unavailable remote can fail a timer run but cannot block local status, deploy,
-rollback, backup, or recovery. A failed approved reconciliation is retried from
-the bounded commit range recorded at `/srv/homelab/runtime/git-pull-reconcile-pending`.
-Retries are bounded per target commit (#725): attempt 1, then 5 minutes, then
-15 minutes, then the tick pages once through `OnFailure=` and stops retrying,
-recording the give-up state at
-`/srv/homelab/runtime/git-pull-reconcile-attempts`. The attempt is written
-before reconcile starts, so a tick killed by `TimeoutStartSec` still consumes
-budget; the file is written beside its target and renamed, so an `ENOSPC`
-partial write cannot read as attempt 0, and a write that cannot land at all
-fails the tick so the page fires instead of every tick reading "attempt 1/3".
-A persistent write failure pages **once** per target commit: the tick leaves
-`/run/homelab-git-pull-reconcile-suppressed.<sha>`, logs that it is skipping the
-deploy of that commit (no reconcile is attempted), stays quiet while the marker
-is younger than six hours, pages once more after that and refreshes it, and a
-successful state write removes it;
-the backoff is measured from when the reconcile actually finished, not from
-before it started; and a `next_at` further out than the longest backoff (900 s)
-is treated as damage and retried now rather than silently waiting. A new commit pushed to `origin/master`, or deleting that state
-file, starts a fresh budget of three.
-An unchanged failing deploy therefore pages a person once instead of every five
-minutes.
-A dirty tree that blocks pulling while `origin/master` is ahead records state at
-`/srv/homelab/runtime/git-pull-dirty-freeze`; after 6 consecutive ticks (30m)
-it fails closed with `OnFailure=` notification to ntfy. Preflight also asserts
-that all files are owned by the service user and writable, failing closed before
-fetch if unowned or root-owned files appear.
+unavailable remote can fail a timer run but cannot block backup or recovery.
+Local edits that block pulling while `origin/master` is ahead are counted in
+`.git/homelab-git-pull-dirty-ticks`; after 6 ticks in a row (30 minutes) the
+unit fails and pages ntfy. It also fails before fetching if a file in the
+checkout is not owned by the service user or not writable.
 The repository does not delete untracked units.
 
 `statsd.service` is the Linux agent of the Stats macOS menu-bar app
@@ -446,7 +421,7 @@ the packaged `gdu` disk-usage tool.
 
 The 1Panel units and binaries were removed from Core on 2026-12-01.
 
-## Deploy now
+## Pull now
 
 To skip the 5-minute wait after a merge, run the timer's job by hand and read its result:
 
@@ -454,7 +429,6 @@ To skip the 5-minute wait after a merge, run the timer's job by hand and read it
 ssh core 'sudo systemctl start homelab-git-pull.service; journalctl -u homelab-git-pull -n 5 --no-pager'
 ```
 
-`pulled <sha>` means it deployed, `skip: mutator lock held by another
-operation` means another deploy is running (the next tick retries), and no new
+`pulled <old>..<new>` means the checkout moved, and no new
 line means Core was already on `origin/master`.
 

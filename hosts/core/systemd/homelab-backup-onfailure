@@ -60,7 +60,7 @@ case "$unit_name" in
     ;;
   homelab-git-pull)
     title="homelab-git-pull failed"
-    body="Core git pull/deployment frozen or failed. journalctl -u homelab-git-pull.service -n 50"
+    body="Core stopped pulling merges from Git. journalctl -u homelab-git-pull.service -n 50"
     ;;
   *)
     title="homelab-backup failed"
