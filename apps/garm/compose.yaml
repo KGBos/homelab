@@ -1,0 +1,19 @@
+name: garm
+
+services:
+  garm:
+    image: ghcr.io/cloudbase/garm:v0.2.2@sha256:5e1943ecc0c6e30e62228072f7c303c6be62875dc3e9514b4f677b37c6c39bde
+    container_name: garm
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9997:9997"
+    volumes:
+      - /srv/homelab/appdata/garm/config:/etc/garm
+      - /srv/homelab/appdata/garm/providers.d:/opt/garm/providers.d:ro
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"

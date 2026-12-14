@@ -2,6 +2,7 @@
 # One app per line; entries must match apps/<app>/compose.yaml.
 actual-budget
 beszel
+garm
 home-assistant
 homepage
 homebox
