@@ -18,6 +18,7 @@ services:
       LOG_TARGETS: stdout
       HOMEPAGE_VAR_TAILNET_DNS: "${HL_TAILNET_DNS:?Set HL_TAILNET_DNS in the project .env}"
       HOMEPAGE_FILE_IMMICH_KEY: /run/secrets/homepage/immich_api_key
+      HOMEPAGE_FILE_PHOTOS_KEY: /run/secrets/homepage/photos_api_key
       HOMEPAGE_FILE_BESZEL_USER: /run/secrets/homepage/beszel_username
       HOMEPAGE_FILE_BESZEL_PASS: /run/secrets/homepage/beszel_password
       HOMEPAGE_FILE_PIHOLE_KEY: /run/secrets/homepage/pihole_api_key
