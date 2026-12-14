@@ -1,6 +1,6 @@
 <!-- hl-contract
 service: none
-listen: 127.0.0.1:3106,3110,3111,3112,3113,3114,3115,3116,3117,3118,3119,3120,3121,3122,3123,3124,3125,3126,3127,3128,3129,3199
+listen: 127.0.0.1:3106,3110,3112,3115,3117,3118,3119,3120,3121,3122,3123,3124,3125,3129,3199
 data: none
 secrets: none
 backup: none
@@ -33,16 +33,10 @@ Homepage widgets remain `svc:homepage` via gateway `:3119`.
 
 | Service | Gateway | Upstream |
 | --- | --- | --- |
-| 9router | `127.0.0.1:3127` | `:20128` |
-| headroom | `127.0.0.1:3128` | `:8787` |
 | actual-budget | `127.0.0.1:3106` | `:5006` |
 | beszel | `127.0.0.1:3110` | `:8090` |
-| dograh | `127.0.0.1:3111` | `:3010` + `/api/v1` → `:8000` |
 | immich | `127.0.0.1:3112` | `:2283` |
-| litellm | `127.0.0.1:3113` | `:4004` |
-| livekit-voice | `127.0.0.1:3114` | `:3001` |
 | qbittorrent | `127.0.0.1:3115` | `:8180` |
-| open-webui | `127.0.0.1:3116` | `:8080` |
 | upsnap | `127.0.0.1:3117` | `:8095` |
 | uptime-kuma | `127.0.0.1:3118` | `:3002` |
 | homepage | `127.0.0.1:3119` | `:3003` |
@@ -52,10 +46,7 @@ Homepage widgets remain `svc:homepage` via gateway `:3119`.
 | homebox-companion | `127.0.0.1:3123` | `:8001` |
 | pihole | `127.0.0.1:3124` | `:8089` |
 | home-assistant | `127.0.0.1:3125` | `:8123` |
-| buzz | `127.0.0.1:3126` | `:3011` |
 | photos | `127.0.0.1:3129` | `:2284` |
-
-Dograh path splitting is done here so Serve has a single target.
 
 ## Usage telemetry
 
@@ -85,16 +76,10 @@ Requires sudo or the Tailscale operator role. Retarget each named service to
 its gateway port (service-scoped; never `tailscale serve reset`):
 
 ```bash
-sudo tailscale serve --yes --service=svc:9router --https=443 http://127.0.0.1:3127
-sudo tailscale serve --yes --service=svc:headroom --https=443 http://127.0.0.1:3128
 sudo tailscale serve --yes --service=svc:actual-budget --https=443 http://127.0.0.1:3106
 sudo tailscale serve --yes --service=svc:beszel --https=443 http://127.0.0.1:3110
-sudo tailscale serve --yes --service=svc:dograh --https=443 http://127.0.0.1:3111
 sudo tailscale serve --yes --service=svc:immich --https=443 http://127.0.0.1:3112
-sudo tailscale serve --yes --service=svc:litellm --https=443 http://127.0.0.1:3113
-sudo tailscale serve --yes --service=svc:livekit-voice --https=443 http://127.0.0.1:3114
 sudo tailscale serve --yes --service=svc:qbittorrent --https=443 http://127.0.0.1:3115
-sudo tailscale serve --yes --service=svc:open-webui --https=443 http://127.0.0.1:3116
 sudo tailscale serve --yes --service=svc:upsnap --https=443 http://127.0.0.1:3117
 sudo tailscale serve --yes --service=svc:uptime-kuma --https=443 http://127.0.0.1:3118
 sudo tailscale serve --yes --service=svc:homepage --https=443 http://127.0.0.1:3119
@@ -104,14 +89,7 @@ sudo tailscale serve --yes --service=svc:homebox --https=443 http://127.0.0.1:31
 sudo tailscale serve --yes --service=svc:homebox-companion --https=443 http://127.0.0.1:3123
 sudo tailscale serve --yes --service=svc:pihole --https=443 http://127.0.0.1:3124
 sudo tailscale serve --yes --service=svc:home-assistant --https=443 http://127.0.0.1:3125
-sudo tailscale serve --yes --service=svc:buzz --https=443 http://127.0.0.1:3126
 sudo tailscale serve --yes --service=svc:photos --https=443 http://127.0.0.1:3129
-```
-
-For Dograh, remove the old `/api/v1` Serve path after the single-target advertise:
-
-```bash
-sudo tailscale serve --yes --service=svc:dograh --https=443 --set-path=/api/v1 off
 ```
 
 ## Verify
