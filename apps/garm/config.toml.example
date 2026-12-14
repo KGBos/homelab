@@ -1,0 +1,52 @@
+# GARM server config - EXAMPLE ONLY.
+#
+# Copy to /srv/homelab/appdata/garm/config/config.toml on Core and replace every
+# CHANGE_ME value with a random secret generated on that host. Never commit a
+# filled-in copy or host-specific provider addresses to this public repository.
+
+[default]
+enable_webhook_management = false
+
+[logging]
+enable_log_streamer = true
+log_format = "text"
+log_level = "info"
+log_source = false
+
+[metrics]
+enable = true
+disable_auth = false
+
+[jwt_auth]
+# CHANGE_ME: random string, 32+ characters.
+secret = "CHANGE_ME_GENERATE_ON_HOST_32_CHARS_OR_MORE"
+time_to_live = "8760h"
+
+[apiserver]
+bind = "0.0.0.0"
+port = 9997
+use_tls = false
+
+[apiserver.webui]
+enable = true
+
+[database]
+backend = "sqlite3"
+# CHANGE_ME: random 32-character string. Encrypts secrets at rest; losing it
+# makes stored GitHub credentials unrecoverable.
+passphrase = "CHANGE_ME_GENERATE_ON_HOST_32_CHARS"
+
+[database.sqlite3]
+db_file = "/etc/garm/garm.db"
+
+# External Docker provider template. Add one [[provider]] block per remote
+# Docker runner host on Core, pointing to its host-specific config file.
+[[provider]]
+name = "docker_remote"
+provider_type = "external"
+description = "Ephemeral Docker runner host"
+
+[provider.external]
+provider_executable = "/opt/garm/providers.d/garm-provider-docker"
+config_file = "/etc/garm/providers/docker-remote.toml"
+interface_version = "v0.1.0"
