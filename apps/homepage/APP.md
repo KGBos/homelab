@@ -38,8 +38,8 @@ ComfyUI, Speaches, SwarmUI) with siteMonitor dots. Daily front door is Lab
   read-only at `/run/secrets/homepage`. Compose passes them as `HOMEPAGE_FILE_*`;
   YAML uses `{{HOMEPAGE_FILE_*}}` placeholders. Do not put API keys in Git.
   Homepage runs as UID/GID 1000 (`operator`), so the group read bit is required.
-- Immich key is a dedicated `homepage-widget` API key with `server.statistics`
-  only. Beszel uses a dedicated PocketBase superuser
+- Immich and Photos (the second Immich) each have their own `homepage-widget` API
+  key with `server.statistics` only. Beszel uses a dedicated PocketBase superuser
   `homepage-widget@homelab.local` (not the operator’s login). Pi-hole’s widget key is a
   copy of `FTLCONF_webserver_api_password` from `secrets/pihole/pihole.env`.
   The retired Servarr/Decypharr widget credentials were removed with the media

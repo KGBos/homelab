@@ -15,6 +15,11 @@
         href: "https://photos.{{HOMEPAGE_VAR_TAILNET_DNS}}"
         description: Family & archive photos (Immich)
         siteMonitor: http://127.0.0.1:2284/api/server/ping
+        widget:
+          type: immich
+          url: http://127.0.0.1:2284
+          key: "{{HOMEPAGE_FILE_PHOTOS_KEY}}"
+          version: 2
     - Actual Budget:
         icon: actual-budget.png
         href: "https://actual-budget.{{HOMEPAGE_VAR_TAILNET_DNS}}"
