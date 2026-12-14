@@ -50,7 +50,7 @@ instance remains `immich` on `svc:immich`.
 A new Postgres major cannot open the previous major's data directory: changing
 the image tag alone leaves `photos-postgres` restart-looping with `database
 files are incompatible with server` (2026-11-29, #14, reverted in #18).
-Dependabot therefore never offers a Postgres major. The upgrade is this manual
+Renovate therefore never offers a Postgres major ([`.github/renovate.json`](../../.github/renovate.json)). The upgrade is this manual
 dump and restore. Budget about an hour; photos is down for most of it.
 
 Do it when Immich's release notes or its current `docker-compose.yml` name the
