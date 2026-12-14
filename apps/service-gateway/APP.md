@@ -75,7 +75,7 @@ pushes `homelab_service_human_requests_total` and
 Deploy with [Ansible](../../ansible/README.md#core-apps), then check:
 
 ```bash
-scripts/status --ps service-gateway
+sudo docker ps -a --filter label=com.docker.compose.project=service-gateway
 curl -fsS http://127.0.0.1:3199/
 ```
 

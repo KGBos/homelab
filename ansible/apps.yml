@@ -1,6 +1,6 @@
 # Deploys apps on Core from its checkout: -e apps=librespeed or -e apps=a,b
-# An app that merging still deploys (config/auto-deploy-apps.txt) is refused, so
-# only one tool ever manages an app. See README.md.
+# or -e apps=all, which with --check shows what is merged but not deployed yet.
+# See README.md.
 - name: Deploy apps on Core
   hosts: core
   become: true
@@ -9,19 +9,16 @@
     infra: /srv/homelab/infra
     records: /srv/homelab/runtime/deployments
     config: "{{ playbook_dir }}/../config"
-    app_names: "{{ (apps | default('')).split(',') | map('trim') | select | list }}"
     managed: "{{ lookup('file', config ~ '/managed-apps.txt').splitlines() | map('regex_replace', '#.*', '') | map('trim') | select | list }}"
-    automatic: "{{ lookup('file', config ~ '/auto-deploy-apps.txt').splitlines() | map('regex_replace', '#.*', '') | map('trim') | select | list }}"
+    app_names: "{{ managed if apps | default('') == 'all' else (apps | default('')).split(',') | map('trim') | select | list }}"
   tasks:
     - name: Check the app names
       ansible.builtin.assert:
         that:
           - app_names | length > 0
           - app_names | difference(managed) | length == 0
-          - app_names | intersect(automatic) | length == 0
         fail_msg: >-
           Pass -e apps=NAME. Not in managed-apps.txt: {{ app_names | difference(managed) }}.
-          Still deployed by merging: {{ app_names | intersect(automatic) }}.
 
     - name: Read this computer's commit
       ansible.builtin.command: git rev-parse HEAD

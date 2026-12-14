@@ -32,9 +32,7 @@ fi
 
 # Ensure the read-only mount sentinel exists and is readable; the server
 # container refuses to start (and fails its healthcheck) without it.
-# Creation can be denied when this preflight runs inside the sandboxed
-# auto-deploy context (homelab-git-pull: ProtectSystem=strict with no write
-# access to /srv/vault), so fail with the operator's provisioning step
+# Creation can be denied when this runs in a sandbox, so fail with the operator's provisioning step
 # instead of a bare command error.
 SENTINEL_FILE="$DATA_MEDIA_DIR/.mount-ready"
 if ! sudo -n test -f "$SENTINEL_FILE"; then

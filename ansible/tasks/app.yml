@@ -1,5 +1,5 @@
 # One app. The record in /srv/homelab/runtime/deployments is written last, so a
-# run that fails is picked up again by the next one. hl reads the same record.
+# run that fails is picked up again by the next one.
 - name: "{{ app }}: read the last deployment"
   ansible.builtin.command: cat {{ records }}/{{ app }}.json
   changed_when: false

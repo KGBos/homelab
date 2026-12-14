@@ -167,12 +167,12 @@ failing dumps abort the stamp.
 
 ### No backup at deploy time
 
-`scripts/deploy` takes no backup (dropped 2026-11-29). The nightly
+Deploying with Ansible takes no backup. The nightly
 `homelab-backup.timer` stamp and the Kopia snapshots to Nexus are the recovery
 point, and restore tests prove them. Before a risky change, such as a
 major-version bump or a schema migration, run `scripts/backup run` by hand and
-deploy once it finishes. `scripts/rollback` still takes a whole-host backup
-before rolling back a stateful app, because a rollback can downgrade a schema.
+deploy once it finishes. Do the same before undoing an update of an app that has
+a database.
 
 The retired Servarr and Decypharr media stack stopped being snapshotted on
 2026-09-21 ([Decision 0007](https://github.com/KGBos/homelab-infra/blob/master/docs/architecture/decisions/0007-retire-core-servarr.md)): a

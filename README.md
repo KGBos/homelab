@@ -1,6 +1,6 @@
 # homelab
 
-The apps, deploy tooling and backups for **Core**, the Debian host that runs
+The apps, deployment playbooks and backups for **Core**, the Debian host that runs
 the homelab. Core checks this repository out at `/srv/homelab/infra` and runs
 straight from it.
 
@@ -9,17 +9,17 @@ straight from it.
 1. Open a pull request. CI runs `bash scripts/test` on GitHub-hosted runners.
 2. Merge to `master`. `.github/workflows/auto-merge.yaml` turns on auto-merge
    for every non-draft PR, so it squash-merges once approved with `test` green.
-   Paths listed in `.github/CODEOWNERS` (hosts, deploy scripts, config,
+   Paths listed in `.github/CODEOWNERS` (hosts, scripts, playbooks, config,
    backups, workflows) also need the owner's approval, enforced by the
    "Require review from Code Owners" rule on `master`.
 3. Core's `homelab-git-pull.timer` checks `origin/master` every 5 minutes,
-   fast-forwards the checkout and sends one ntfy message per merge pulled.
+   and fast-forwards the checkout.
 4. Apps deploy with Ansible, after a preview:
    [`ansible/README.md`](ansible/README.md#core-apps). Merging alone does not
    change a running app.
 
 To update Core's checkout without waiting for the next tick, see
-"Deploy now" in [`hosts/core/systemd/README.md`](hosts/core/systemd/README.md).
+"Pull now" in [`hosts/core/systemd/README.md`](hosts/core/systemd/README.md).
 To stop Core pulling merges during risky host work, run
 `sudo systemctl stop homelab-git-pull.timer` and start it again afterwards.
 
@@ -37,20 +37,26 @@ not from deploys. Before a risky update, run `scripts/backup run` by hand.
 | Path | What it holds |
 | --- | --- |
 | `apps/<app>/` | `compose.yaml`, config and `APP.md` (the app's contract) |
-| `config/` | App rosters: managed, stateful, retired; dashboard/monitor intent; Kopia vault sources |
+| `config/` | Lists of managed and retired apps; Kopia vault sources |
 | `hosts/core/` | Firewall, Samba, Docker, apt sources, Tailscale services, systemd units |
 | `hosts/nexus/kopia-server-start` | Starts the Kopia repository server on Nexus |
 | `hosts/nexus/storage-dropout-watch/` | External-storage watcher on Nexus; see [`hosts/nexus/README.md`](hosts/nexus/README.md) |
 | `ansible/` | Core's system settings and apps, and a Nexus trial; see [`ansible/README.md`](ansible/README.md) |
 | `backups/` | Backup and restore payloads, restore runbooks and drill records |
-| `scripts/` | `deploy`, `reconcile`, `status`, `stop`, `rollback`, `diff`, `serve`, `new`, `retire`, `backup`, `seed-kuma`, `test` |
+| `scripts/` | `backup`, `seed-kuma`, `test` |
 
-## Common commands (on Core, from `/srv/homelab/infra`)
+## Common commands
+
+From another computer, with `I` as in [`ansible/README.md`](ansible/README.md):
 
 ```bash
-scripts/status                       # health of every managed app
-scripts/reconcile --check            # does Core match the repo?
-scripts/rollback <app> --to <commit> # roll one app back
+ansible-playbook -i "$I" ansible/apps.yml -e apps=all --check   # what is merged but not deployed?
+```
+
+On Core, from `/srv/homelab/infra`:
+
+```bash
+sudo docker ps -a                    # state of every container
 scripts/backup status                # newest backup stamp
 ```
 

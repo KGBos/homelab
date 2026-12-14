@@ -43,7 +43,7 @@ instance remains `immich` on `svc:immich`.
 
 ## Backup
 
-Stateful app (`config/stateful-apps.txt`). `backups/homelab-backup.sh` produces `photos-postgres.dump` via `pg_dump -Fc` once deployed. Before the database container exists it skips the dump (`not deployed yet`); once deployed, the snapshot fails closed if the database container cannot be dumped.
+`backups/homelab-backup.sh` produces `photos-postgres.dump` via `pg_dump -Fc` once deployed. Before the database container exists it skips the dump (`not deployed yet`); once deployed, the snapshot fails closed if the database container cannot be dumped.
 
 ## Upgrading PostgreSQL to a new major version
 
@@ -67,14 +67,13 @@ restore run as small scripts under `set -euo pipefail` that print `OK` as their
 last line only when every check passed. If a step does not print `OK`, stop and
 use the rollback for that step.
 
-Merges deploy to Core on their own through `homelab-git-pull.timer`, so step
-1 stops the timer and step 8 starts it again. Do not start it in between, or
-after a rollback has started: a deploy that carries a photos change would
-start the whole stack against a half-restored database.
+Do not deploy photos with Ansible before step 8, or after a rollback has
+started: that would start the whole stack against a half-restored database.
+Step 1 also stops `homelab-git-pull.timer`, so Core's files stay as they are,
+and step 8 starts it again.
 
-1. **Pause GitOps and close photos to clients.** The **pause script** stops
-   `homelab-git-pull.timer` and waits for any pull already running
-   (`homelab-git-pull.service` may run for up to an hour). It is safe to
+1. **Pause Git pulls and close photos to clients.** The **pause script** stops
+   `homelab-git-pull.timer` and waits for any pull already running. It is safe to
    repeat and the rollback runs it again. Draining `svc:photos` then stops new client
    connections; open ones stay until they close. The second command is the
    **client check** used again in step 8: it prints `OK` only if the socket
@@ -109,7 +108,7 @@ start the whole stack against a half-restored database.
    cd /srv/homelab/infra
    stamps=/srv/data/homelab/backups/automated
    before=$(sudo sh -c "ls -1td $stamps/*/ 2>/dev/null | head -1")
-   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/backup run \
+   scripts/backup run \
      && stamp=$(sudo sh -c "ls -1td $stamps/*/ | head -1") \
      && [ -n "$stamp" ] && [ "$stamp" != "$before" ] \
      && listing=$(sudo sh -c "docker exec -i photos-postgres pg_restore -l < '${stamp}photos-postgres.dump'") \
@@ -229,17 +228,21 @@ start the whole stack against a half-restored database.
 
 8. **Start photos and accept it while it is still closed to clients.**
    `svc:photos` stays drained; confirm again that no client connection is open
-   before starting, and check through an SSH tunnel from the Mac:
+   before starting:
 
    ```bash
    out=$(sudo ss -Htn state established '( dport = :3129 )') && [ -z "$out" ] && echo OK   # client check: must print OK
-   cd /srv/homelab/infra
-   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/deploy photos
-   curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:2284/api/server/ping
-   HL_MUTATOR_LOCK=/srv/homelab/runtime/hl-mutator.lock scripts/reconcile --check
    ```
 
-   On the Mac, run `ssh -N -L 2284:127.0.0.1:2284 core` and open
+   Deploy `photos` with [Ansible](../../ansible/README.md#core-apps) from
+   another computer, then on Core:
+
+   ```bash
+   curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:2284/api/server/ping
+   ```
+
+   Check it through an SSH tunnel. On the Mac, run
+   `ssh -N -L 2284:127.0.0.1:2284 core` and open
    `http://localhost:2284`. Browse a few albums, run a search, and open a face;
    that is the acceptance test, not the ping. Change nothing while checking.
    The tunnel goes straight to `:2284`, so the `:3129` count still measures
@@ -251,7 +254,7 @@ start the whole stack against a half-restored database.
      && sudo tailscale serve advertise svc:photos
    ```
 
-   Then start deploys again: `sudo systemctl start homelab-git-pull.timer`.
+   Then start Git pulls again: `sudo systemctl start homelab-git-pull.timer`.
 
 9. **Clean up after a week of normal use:**
 
@@ -259,12 +262,12 @@ start the whole stack against a half-restored database.
    sudo rm -rf /srv/homelab/appdata/photos/postgres-14 /srv/homelab/appdata/photos/pg-upgrade.sql.gz /srv/homelab/appdata/photos/pg-restore.log
    ```
 
-**Rollback.** Before step 4 nothing has moved: run `scripts/deploy photos`
-(with the lock setting above) to start the old database and app again, then
-reopen as below. From step 4 on:
+**Rollback.** Before step 4 nothing has moved: deploy `photos`
+with Ansible to start the old database and app again, then reopen as below.
+From step 4 on:
 
-1. Run step 1's pause script again and wait for `OK`. A pull must not
-   redeploy photos mid-rollback.
+1. Run step 1's pause script again and wait for `OK`. Core's files
+   must not change mid-rollback.
 2. Stop the stack and put the old cluster back. The two are one chained
    command, so nothing moves unless `docker compose down` succeeded, and the
    script repeats step 4's safety gates: it refuses to run unless the timer
@@ -305,8 +308,8 @@ echo OK
 EOF
 ```
 
-Revert the image PR if it merged, `git pull --ff-only` on Core, run
-`scripts/deploy photos` with the lock setting above, then reopen with
+Revert the image PR if it merged, `git pull --ff-only` on Core, deploy `photos`
+with Ansible, then reopen with
 `sudo tailscale serve advertise svc:photos`. Leave the timer off.
 
 A rollback before step 8 reopens photos loses nothing, because clients were

@@ -17,17 +17,17 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
 - It reloads systemd but restarts and enables nothing. A changed long-running
   service, Docker or Samba keeps its old settings until it is restarted.
 - Replaced unit, Docker and Samba files are kept beside the new ones, ending in `~`.
-- Not covered: firewall rules, packages, apt keys, secrets, `/srv/homelab/site`,
-  and removing units that are no longer in Git.
+- Not covered: firewall rules, packages, apt keys, secrets and
+  `/srv/homelab/site`. Files that leave Git stay on Core unless `core.yml` names
+  them in "Remove what Git no longer installs".
 
 ## Core: apps
 
 [`apps.yml`](apps.yml) deploys apps from Core's checkout of `master`. Merging
-changes only the checkout; an app changes when someone runs this afterwards.
-`scripts/reconcile --check` on Core lists apps with merged changes that are not
-deployed yet:
+changes only the checkout; an app changes when someone runs this afterwards:
 
 ```sh
+ansible-playbook -i "$I" ansible/apps.yml -e apps=all --check   # what is merged but not deployed?
 ansible-playbook -i "$I" ansible/apps.yml -e apps=mealie,homebox --check --diff
 ansible-playbook -i "$I" ansible/apps.yml -e apps=mealie,homebox   # only after approval
 ```
@@ -39,8 +39,25 @@ ansible-playbook -i "$I" ansible/apps.yml -e apps=mealie,homebox   # only after 
 - It stops if this computer and Core are on different commits, or if files were
   edited on Core.
 - It takes no backup. Before a risky update, run `scripts/backup run` on Core.
+- Do not run `apps=all` without `--check` except on a rebuilt Core. It would also
+  start Prometheus, which has never been deployed.
 - To undo an update, revert its PR and run this again. That does not undo a
   database upgrade; see [`RESTORE.md`](../backups/RESTORE.md).
+
+### Adding or removing an app
+
+To add one, copy the folder of a similar app, fill in its `APP.md`, and list it
+in `config/managed-apps.txt`. A web address also needs a row in `services.tsv`.
+
+To remove one, stop it on Core while its files are still there. Its data stays:
+
+```sh
+cd /srv/homelab/infra/apps/<app> && sudo docker compose down
+sudo tailscale serve drain svc:<app> && sudo tailscale serve clear svc:<app>
+```
+
+Then delete its folder and rows in a PR, and add it to `config/retired-apps.txt`
+so the nightly backup does not fail on it.
 
 ## Core: Tailscale services
 
@@ -57,7 +74,7 @@ ansible-playbook -i "$I" ansible/tailscale.yml           # only after approval
   fails at its last check.
 - Pointing a service at another port can drop its open connections.
 - It lists services that Core offers but Git does not, and leaves them alone.
-  `scripts/retire` removes a service.
+  To remove one, see [Adding or removing an app](#adding-or-removing-an-app).
 
 ## Nexus trial
 

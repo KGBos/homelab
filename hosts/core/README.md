@@ -110,4 +110,4 @@ directory. Set `KOPIA_SERVER_USERNAME` in its existing `server.env` when the
 repository server login differs from the local account.
 
 Validate affected Compose projects with `docker compose config --quiet` from
-each project directory before enabling automatic deploys from this revision.
+each project directory before deploying.

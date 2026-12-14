@@ -137,7 +137,7 @@ is_stamp_name() { [[ "$1" =~ ^[0-9]{8}-[0-9]{6}$ ]]; }
 is_complete_stamp_dir() { [[ -s "$1/secrets.tar.age" && -s "$1/SHA256SUMS" ]]; }
 
 # Free-space guard (#725). A run that fills the target filesystem damages
-# everything else on it — Docker, SQLite, homelab-git-pull's reconcile marker —
+# everything else on it — Docker, SQLite, deployment records —
 # and that damage outlives the backup. Refuse before the first artifact is
 # written: the target must have free the size of the largest complete stamp
 # already on it, plus BACKUP_FREE_SPACE_MARGIN_MIB. Nothing is created on failure.
@@ -1019,8 +1019,7 @@ snapshot_host_state() {
   done
   # Drop-ins such as docker.service.d/override.conf are reconstructable host
   # state. The maxdepth-1 unit glob cannot see them, and a basename-only copy
-  # would collide on override.conf. Opt-in drop-ins stored as top-level
-  # *.conf files (homelab-git-pull.auto-deploy.conf) stay out of this walk.
+  # would collide on override.conf.
   local dropin rel
   while IFS= read -r -d '' dropin; do
     rel="${dropin#"$git_units"/}"

@@ -11,7 +11,7 @@ verified: 2026-12-05
 # prometheus contract
 
 - The homelab's one Prometheus, with its Alertmanager (`127.0.0.1:9096`). ntfy is the only pager.
-- Deployment: `/srv/homelab/infra/apps/prometheus` (`sudo scripts/deploy prometheus`); not auto-deployed.
+- Deployment: `/srv/homelab/infra/apps/prometheus` ([Ansible](../../ansible/README.md#core-apps), not on merge); not deployed yet.
 - Backup: none. Config is in Git; the metric history (90 days) is allowed to be lost.
 - Alert `TorBoxDailyData`: more than 500 GB into liteflix-server's `enp0s6` in 24 h. This is all
   internet ingress, so an upper bound on TorBox data. It needs 24 h of history to be complete.

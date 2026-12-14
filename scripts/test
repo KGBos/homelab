@@ -6,8 +6,8 @@
 #   Before every push:         bash scripts/test
 #
 # Suites run in parallel (HL_TEST_JOBS, default: CPU count). Each gets its own
-# TMPDIR and HL_MUTATOR_LOCK, so suites never share temp paths or the lock. A
-# failing suite's log is printed at the end; every suite runs either way.
+# TMPDIR, so suites never share temp paths. A failing suite's log is printed at
+# the end; every suite runs either way.
 #
 # Adding a suite: append it to SUITES. Make temp files only with mktemp, never
 # write into the checkout, bind a real port or leave background processes.
@@ -16,13 +16,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 SUITES=(
   core-local
-  core-apps
-  deploy-fail-closed
-  deployment-relevance
-  rollback-fail-closed
-  retire
-  new
-  container-health
+  git-pull
   container-alerts
   systemd-units
   backup-fail-closed
@@ -51,8 +45,7 @@ export ROOT TEST_TMP
 run_suite() {
   local s="$1" d="$TEST_TMP/$1" rc=0
   mkdir -p "$d/tmp"
-  TMPDIR="$d/tmp" HL_MUTATOR_LOCK="$d/hl-mutator.lock" \
-    bash "$ROOT/scripts/tests/$s.sh" </dev/null >"$d/log" 2>&1 || rc=$?
+  TMPDIR="$d/tmp" bash "$ROOT/scripts/tests/$s.sh" </dev/null >"$d/log" 2>&1 || rc=$?
   if ((rc == 0)); then
     echo "ok    $s"
   else
