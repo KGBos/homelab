@@ -23,3 +23,11 @@ scrape_configs:
   - job_name: node
     static_configs:
       - targets: [127.0.0.1:9100, liteflix-server:9100]
+  # GARM controller on Core, loopback like its API publish. /metrics is
+  # auth-gated unless disable_auth is set, so scrape with the metrics
+  # token file (see APP.md "Before the first deploy").
+  - job_name: garm
+    metrics_path: /metrics
+    bearer_token_file: /etc/prometheus/garm-metrics.token
+    static_configs:
+      - targets: [127.0.0.1:9997]

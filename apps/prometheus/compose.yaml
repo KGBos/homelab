@@ -28,6 +28,7 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./rules.yml:/etc/prometheus/rules.yml:ro
+      - /srv/homelab/secrets/prometheus/garm-metrics.token:/etc/prometheus/garm-metrics.token:ro
       - /srv/homelab/appdata/prometheus:/prometheus
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9095/-/healthy"]

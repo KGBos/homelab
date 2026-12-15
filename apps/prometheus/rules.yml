@@ -27,3 +27,10 @@ groups:
         for: 15m
         annotations:
           summary: 'No node_exporter data: the disk alerts are blind'
+  - name: garm
+    rules:
+      - alert: GarmControllerDown
+        expr: up{job="garm"} == 0
+        for: 5m
+        annotations:
+          summary: 'GARM controller metrics unreachable for 5 minutes: runner pools may be blind'

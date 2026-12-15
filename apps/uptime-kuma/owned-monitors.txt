@@ -23,6 +23,7 @@ Pi-hole|desired
 qBittorrent|desired
 Uptime Kuma|desired
 Cockpit Core|desired
+GARM controller|desired
 Lab|desired
 LibreSpeed|desired
 OpenSpeedTest|desired

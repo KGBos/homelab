@@ -2,7 +2,7 @@
 service: none
 listen: 127.0.0.1:9095
 data: /srv/homelab/appdata/prometheus
-secrets: /srv/homelab/secrets/prometheus/ntfy-url
+secrets: /srv/homelab/secrets/prometheus/ntfy-url, /srv/homelab/secrets/prometheus/garm-metrics.token
 backup: none
 verify: curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:9095/-/healthy
 verified: 2026-12-05
@@ -19,6 +19,10 @@ verified: 2026-12-05
 - Alert `DiskFullWithin7Days`: the last day's trend reaches empty within 7 days.
 - Alert `DiskAlmostFull`: a filesystem is more than 90% full.
 - Alert `DiskMetricsMissing`: no node_exporter data for 15 minutes.
+- Alert `GarmControllerDown`: no GARM controller metrics for 5 minutes. The `garm` scrape job
+  targets the controller's loopback `/metrics` on Core with a bearer token (below); a 401 from
+  `/api/v1/controller-info` still proves the controller is up (Uptime Kuma's `GARM controller`
+  monitor accepts exactly that).
 
 ## Before the first deploy
 
@@ -31,6 +35,12 @@ sudo sh -c 'umask 077; . /srv/homelab/secrets/uptime-kuma/ntfy.env &&
   printf %s "${NTFY_SERVER%/}/$NTFY_TOPIC?template=alertmanager" > /srv/homelab/secrets/prometheus/ntfy-url &&
   chown 65534:65534 /srv/homelab/secrets/prometheus/ntfy-url'
 ```
+
+The GARM scrape also needs its token file on Core before this app is applied (the compose
+mount expects it): mint the metrics token as a GARM admin (`GET /api/v1/metrics-token`
+against the loopback API) and store it mode `0400` owned by UID 65534 at
+`/srv/homelab/secrets/prometheus/garm-metrics.token`. Rotating GARM's metrics token is a
+live-side change of this file only; never commit its value.
 
 ## node_exporter on the hosts (live step, separate go-ahead)
 
