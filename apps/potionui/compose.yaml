@@ -1,0 +1,23 @@
+name: potionui
+
+services:
+  potionui:
+    image: ghcr.io/potionui/potionui:v0.4.0@sha256:1644cdc511fb99f4c110759ef7f366c44941394c0f50655eb69136edef84f878
+    container_name: potionui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:26730:26730"
+    volumes:
+      - /srv/homelab/appdata/potionui/storage:/app/storage
+      - /srv/homelab/appdata/potionui/models:/app/models
+    environment:
+      TZ: America/Los_Angeles
+    mem_limit: 4g
+    cpus: "2.0"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
