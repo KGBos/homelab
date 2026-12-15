@@ -15,6 +15,7 @@ openspeedtest
 paperless
 pihole
 photos
+potionui
 prometheus
 qbittorrent
 registry-mirror
