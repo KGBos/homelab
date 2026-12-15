@@ -56,6 +56,17 @@
         label: "{{ item.dest }}"
       notify: Reload systemd
 
+    # Run by drive-temp-watchdog.service as root, so a root-owned copy rather
+    # than the worktree file that every git pull could change.
+    - name: Drive temperature watchdog
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../scripts/drive-temp-watchdog.sh"
+        dest: /usr/local/bin/drive-temp-watchdog.sh
+        owner: root
+        group: root
+        mode: "0755"
+        backup: true
+
     # The old hl tool, and the override that let a merge deploy apps.
     - name: Remove what Git no longer installs
       ansible.builtin.file:
