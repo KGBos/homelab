@@ -7,6 +7,23 @@
 [default]
 enable_webhook_management = false
 
+# Inbound URLs. Leave unset in this example; on Core, provision the real
+# values host-side (never commit a filled-in copy here):
+#
+# webhook_url is the public URL GitHub posts deliveries to. On Core this
+# is the Tailscale Funnel URL, and Funnel exposes only the /webhooks path
+# to the loopback API — the API, WebUI and metrics are never funnelled.
+# Deliveries are HMAC-signed with a secret that stays in the encrypted
+# server-side state (see [database].passphrase below).
+# webhook_url = "https://CHANGE_ME_FUNNEL_HOST.example/webhooks"
+#
+# callback_url and metadata_url are reached by runner instances, so they
+# must resolve to this controller from the runner-host networks (tailnet
+# names, provisioned per host). The WebUI itself is private: tailnet
+# devices reach it through Tailscale Serve on port 8447, not Funnel.
+# callback_url = "https://CHANGE_ME_TAILNET_HOST.example"
+# metadata_url = "https://CHANGE_ME_TAILNET_HOST.example"
+
 [logging]
 enable_log_streamer = true
 log_format = "text"
@@ -50,3 +67,17 @@ description = "Ephemeral Docker runner host"
 provider_executable = "/opt/garm/providers.d/garm-provider-docker"
 config_file = "/etc/garm/providers/docker-remote.toml"
 interface_version = "v0.1.0"
+
+# The per-host provider config named above lives outside this public
+# repository. Wave 1 runner hosts set, in that private file:
+#
+#   registry_mirrors = ["http://CHANGE_ME_CORE_HOST.example:5000"]
+#
+# (bare origins only; this is the LAN pull-through mirror in
+# apps/registry-mirror, reached over LAN/tailnet — dockerd falls back to
+# Docker Hub when it is unreachable), plus a [host_gc] section bounding
+# the provider's host disk probe: probe interval, cache-volume and image
+# grace periods, images kept per lineage, and the free-space soft/hard
+# pressure thresholds. Upstream v0.2.16 defaults for those limits are
+# documented in apps/garm/APP.md. Keep real host addresses, image
+# digests and pool topology out of this public example.
