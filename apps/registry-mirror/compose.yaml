@@ -14,7 +14,8 @@ services:
       # LAN listener (like Home Assistant's): Docker daemons on the
       # runner hosts must reach the mirror over LAN/tailnet. Keep it
       # off the public internet; no Funnel, no port-forward.
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
+      - "100.109.188.40:5000:5000"
     volumes:
       - /srv/homelab/appdata/registry-mirror:/var/lib/registry
     security_opt:
