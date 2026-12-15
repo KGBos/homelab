@@ -12,6 +12,7 @@ not part of the repository baseline.
 | `homelab-backup.service` / `.timer` | Create and replicate the small-state stamp | Failure-paged / daily at 07:45 (±10 min) |
 | `homelab-backup-freshness.service` / `.timer` | Page stale or missing local stamps (the remote check is dormant while replication is retired) | One-shot / every 6h |
 | `homelab-container-alerts.service` / `.timer` | Page ntfy when a container restarts (restart count rises) or the kernel OOM killer or earlyoom kills a process; the first run is a silent baseline | One-shot / every 10 min |
+| `drive-temp-watchdog.service` / `.timer` | Read the vault and `/srv/data` drive temperatures; Discord warning at 50 °C, critical at 55 °C, and power Core off if a drive is still at 55 °C two minutes later. Runs the root-owned copy `/usr/local/bin/drive-temp-watchdog.sh` that `ansible/core.yml` installs from [`scripts/`](../../../scripts/drive-temp-watchdog.sh); the webhook is in `/etc/drive-temp-watchdog/webhook.env` on Core | One-shot / every 5 min |
 | `homelab-reboot-required.path` | One ntfy notice per boot when an update needs a reboot, through `homelab-backup-onfailure@`; install steps in [`../README.md`](../README.md#updates) | `/run/reboot-required` exists |
 | `homelab-backup-onfailure@.service` | Page backup failures with the failed unit name | `OnFailure=...@%n.service` |
 | `homelab-kopia-backup.service` / `.timer` | Paired Immich media/database backup with repository retention | One-shot / nightly at 02:00 (±10 min) |

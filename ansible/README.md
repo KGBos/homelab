@@ -3,7 +3,8 @@
 ## Core: system settings
 
 [`core.yml`](core.yml) installs the files in [`hosts/core/`](../hosts/core/):
-systemd units and overrides, package update settings, Docker and Samba settings.
+systemd units and overrides, the drive temperature watchdog script, package
+update settings, Docker and Samba settings.
 It runs from another computer over SSH. `I` is the private inventory.
 
 ```sh

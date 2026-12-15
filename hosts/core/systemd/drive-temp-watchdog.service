@@ -1,0 +1,7 @@
+[Unit]
+Description=Vault (ProBox) drive temperature watchdog
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/drive-temp-watchdog.sh
