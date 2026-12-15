@@ -63,7 +63,8 @@ send_alert() { # $1 = message; returns 0 if delivered (or no webhook configured)
   local clean payload
   clean="$(printf '%s' "$msg" | sed 's/["\\]//g')"
   payload="$(printf '{"content":"%s"}' "$clean")"
-  if curl -sS -m 15 -X POST -H 'Content-Type: application/json' -d "$payload" "$WEBHOOK_URL" >/dev/null 2>&1; then
+  # --fail: an HTTP error (401, 404, 429) is a failed delivery to retry, not a sent alert.
+  if curl -fsS -m 15 -X POST -H 'Content-Type: application/json' -d "$payload" "$WEBHOOK_URL" >/dev/null 2>&1; then
     return 0
   fi
   echo "WARN: discord post failed; will retry next run"

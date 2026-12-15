@@ -48,12 +48,19 @@ exec "$@"
 MOCK_TIMEOUT
 chmod +x "$mock_bin/timeout"
 
-# Mock curl: log payload or fail if mock_curl_fail_file == 1
+# Mock curl: log payload; mock_curl_fail_file 1 = network failure, http = the
+# server answers with an HTTP error (like real curl: exit 22 only with --fail).
 cat > "$mock_bin/curl" << 'MOCK_CURL'
 #!/usr/bin/env bash
 fail="$(cat "$MOCK_CURL_FAIL_FILE" 2>/dev/null || echo "0")"
 if [[ "$fail" == "1" ]]; then
   exit 1
+fi
+if [[ "$fail" == "http" ]]; then
+  for a in "$@"; do
+    [[ "$a" == "--fail" || "$a" =~ ^-[a-zA-Z]*f[a-zA-Z]*$ ]] && exit 22
+  done
+  exit 0
 fi
 echo "$@" >> "$MOCK_CURL_LOG"
 exit 0
@@ -201,6 +208,18 @@ out="$(run_watchdog)"
 grep -q "ALERT: CRITICAL: /dev/sda at 58C" <<< "$out"
 grep -q "ALERT: CRITICAL sustained: /dev/sda still 58C" <<< "$out"
 grep -q "DRY_RUN: would run 'systemctl poweroff' here" <<< "$out"
+
+echo "=== Test 6b: An HTTP error from Discord is retried, not marked sent ==="
+rm -f "$state_dir/warned_sda" "$state_dir/crit_sda"
+echo "52" > "$mock_temp_file"
+echo "52" > "$mock_temp_recheck_file"
+echo "http" > "$mock_curl_fail_file"
+out="$(run_watchdog)"
+grep -q "WARN: discord post failed; will retry next run" <<< "$out"
+[[ ! -f "$state_dir/warned_sda" ]]
+echo "0" > "$mock_curl_fail_file"
+out="$(run_watchdog)"
+[[ -f "$state_dir/warned_sda" ]]
 
 echo "=== Test 7: Unresolvable vault pages BLIND and fails ==="
 set +e
