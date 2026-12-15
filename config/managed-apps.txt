@@ -17,6 +17,7 @@ pihole
 photos
 prometheus
 qbittorrent
+registry-mirror
 scrutiny
 service-gateway
 speedtest-tracker

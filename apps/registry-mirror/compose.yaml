@@ -1,0 +1,28 @@
+name: registry-mirror
+
+services:
+  registry:
+    image: docker.io/library/registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+    container_name: registry-mirror
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      # Pull-through cache for Docker Hub. Proxy mode only caches;
+      # pushes to this registry are unsupported and not needed.
+      REGISTRY_PROXY_REMOTEURL: https://registry-1.docker.io
+    ports:
+      # LAN listener (like Home Assistant's): Docker daemons on the
+      # runner hosts must reach the mirror over LAN/tailnet. Keep it
+      # off the public internet; no Funnel, no port-forward.
+      - "5000:5000"
+    volumes:
+      - /srv/homelab/appdata/registry-mirror:/var/lib/registry
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
