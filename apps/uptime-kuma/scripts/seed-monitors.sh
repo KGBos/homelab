@@ -52,6 +52,7 @@ INSERT INTO seed_http (name, url, ignore_tls, accepted) VALUES
   ('Home Assistant',          'http://127.0.0.1:8123/manifest.json',       0, '["200-399"]'),
   ('Homepage',                'http://127.0.0.1:3003/',                    0, '["200-399"]'),
   ('Beszel',                  'http://127.0.0.1:8090/',                    0, '["200-399"]'),
+  ('GARM controller',         'http://127.0.0.1:9997/api/v1/controller-info', 0, '["401"]'),
   ('Scrutiny',                'http://127.0.0.1:8084/',                    0, '["200-399"]'),
   ('UpSnap',                  'http://127.0.0.1:8095/',                    0, '["200-399"]'),
   ('Immich',                  'http://127.0.0.1:2283/api/server/ping',     0, '["200-299"]'),
