@@ -2,7 +2,7 @@ name: registry-mirror
 
 services:
   registry:
-    image: docker.io/library/registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+    image: docker.io/library/registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
     container_name: registry-mirror
     restart: unless-stopped
     user: "1000:1000"
