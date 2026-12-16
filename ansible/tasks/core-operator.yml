@@ -1,0 +1,51 @@
+- name: Look up the Core operator identity by name and number
+  ansible.builtin.command:
+    argv: [getent, --, "{{ item.database }}", "{{ item.key }}"]
+  loop:
+    - { database: passwd, key: "{{ core_operator }}", fields: ["1000", "1000"] }
+    - { database: passwd, key: "1000", fields: ["1000", "1000"] }
+    - { database: group, key: "{{ core_operator }}", fields: ["1000"] }
+    - { database: group, key: "1000", fields: ["1000"] }
+  register: core_identity
+  changed_when: false
+  check_mode: false
+  failed_when: core_identity.rc not in [0, 2]
+
+- name: Refuse a conflicting Core operator identity
+  ansible.builtin.assert:
+    that:
+      - item.rc == 2 or item.stdout.split(':')[0] == core_operator
+      - item.rc == 2 or item.stdout.split(':')[2:2 + (item.item.fields | length)] == item.item.fields
+    fail_msg: "Core operator identity conflict for {{ item.item.database }} {{ item.item.key }}; expected {{ core_operator }} with UID/GID 1000:1000."
+    quiet: true
+  loop: "{{ core_identity.results }}"
+  loop_control:
+    label: "{{ item.item.database }} {{ item.item.key }}"
+
+- name: Refuse incomplete Core operator identity records
+  ansible.builtin.assert:
+    that:
+      - core_identity.results[0].rc == core_identity.results[1].rc
+      - core_identity.results[2].rc == core_identity.results[3].rc
+      - core_identity.results[0].rc == 2 or core_identity.results[2].rc == 0
+    fail_msg: "Core operator identity lookups disagree or the existing account has no matching primary group."
+    quiet: true
+
+# Use create-only commands so a concurrent account change cannot be renumbered.
+- name: Create the Core operator group if absent
+  ansible.builtin.command:
+    argv: [groupadd, --gid, "1000", --, "{{ core_operator }}"]
+  when: core_identity.results[2].rc == 2
+
+- name: Create the Core operator account if absent
+  ansible.builtin.command:
+    argv: [useradd, --create-home, --uid, "1000", --gid, "{{ core_operator }}", --, "{{ core_operator }}"]
+  when: core_identity.results[0].rc == 2
+
+- name: Report operator records that would be created
+  ansible.builtin.debug:
+    msg: "Would create {{ item.name }} for {{ core_operator }} (ID 1000)."
+  loop:
+    - { name: group, lookup_index: 2 }
+    - { name: account, lookup_index: 0 }
+  when: ansible_check_mode and core_identity.results[item.lookup_index].rc == 2

@@ -17,18 +17,24 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
 
 - Public files use the stand-in account `operator`. The playbook writes
   `core_operator` from the inventory instead, so do not copy those files by hand.
+  The name identifies both the account and its primary group. The playbook
+  checks UID and GID 1000 first, creates whichever records are absent, and
+  stops on a conflicting identity. A matching existing account is left alone.
+- Establish working SSH and root escalation before running the playbook.
+  [Recovery step 2](../backups/RESTORE.md#2-rebuild-the-host) creates the operator
+  during Debian setup. If the account is still absent, Ansible needs an already
+  working connection under a different account. This step provisions the local
+  identity only. It sets no password, SSH key, or elevated access.
 - It reloads systemd but restarts and enables nothing. A changed long-running
   service, Docker or Samba keeps its old settings until it is restarted.
 - Replaced unit, Docker and Samba files are kept beside the new ones, ending in `~`.
 - The host packages are installed present-only from
   [`hosts/core/packages.txt`](../hosts/core/packages.txt), after the signing
-  keys and shop addresses. No task here enables or restarts a service, creates
-  an account, or adds a firewall rule, so those stay separate steps.
+  keys and shop addresses. Service activation and firewall rules stay separate.
 - The `/srv/homelab` folders are created directories-and-modes only, from the
   path contract in [`backups/RESTORE.md`](../backups/RESTORE.md) plus the
-  `site` folder from [`hosts/core/README.md`](../hosts/core/README.md). No
-  account is created and no filesystem or mount is touched; the data and
-  vault mounts stay a separate later step.
+  `site` folder from [`hosts/core/README.md`](../hosts/core/README.md). The
+  data and vault mounts stay a separate later step.
 - Not covered: firewall rules and secrets (including the contents of
   `/srv/homelab/site` and `/srv/homelab/secrets`). Files that leave Git stay
   on Core unless `core.yml` names them in "Remove what Git no longer
