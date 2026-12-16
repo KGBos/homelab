@@ -122,13 +122,36 @@
         label: "{{ item.src }}"
 
     # The listed host programs (state: present). No task here enables or
-    # restarts a service, creates an account or folder, or adds a firewall
-    # rule; check mode reports what would change and changes nothing.
+    # restarts a service, creates an account, or adds a firewall rule; check
+    # mode reports what would change and changes nothing.
     - name: Host packages
       ansible.builtin.apt:
         name: "{{ packages }}"
         state: present
         update_cache: true
+
+    # Folder layout from backups/RESTORE.md step 2, plus the site folder from
+    # hosts/core/README.md. Directories and modes only: no account is
+    # created, no filesystem or mount is touched, and nothing inside the
+    # folders is written. The vault and data mounts are a later slice.
+    - name: Homelab folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /srv/homelab, mode: "0755", group: root }
+        - { path: /srv/homelab/appdata, mode: "0750", group: root }
+        - { path: /srv/homelab/backups, mode: "0750", group: root }
+        - { path: /srv/homelab/cache, mode: "0750", group: root }
+        - { path: /srv/homelab/scratch, mode: "0750", group: root }
+        - { path: /srv/homelab/runtime, mode: "0750", group: root }
+        - { path: /srv/homelab/secrets, mode: "0700", group: root }
+        - { path: /srv/homelab/site, mode: "0750", group: "1000" }
+      loop_control:
+        label: "{{ item.path }}"
 
     - name: Docker daemon settings
       ansible.builtin.copy:

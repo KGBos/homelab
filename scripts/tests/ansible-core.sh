@@ -20,6 +20,23 @@ grep -qF '{ src: docker.asc, dest: /etc/apt/keyrings/docker.asc }' ansible/core.
   fail "core.yml does not install the Docker signing key"
 grep -qF '{ src: tailscale.gpg, dest: /usr/share/keyrings/tailscale-archive-keyring.gpg }' ansible/core.yml ||
   fail "core.yml does not install the Tailscale signing key"
+# The homelab folder layout is pinned path, mode and group (RESTORE step 2
+# plus the hosts/core site folder). The data/vault mounts are a later slice:
+# no core.yml task may name those mountpoints yet.
+for folder in \
+  '- { path: /srv/homelab, mode: "0755", group: root }' \
+  '- { path: /srv/homelab/appdata, mode: "0750", group: root }' \
+  '- { path: /srv/homelab/backups, mode: "0750", group: root }' \
+  '- { path: /srv/homelab/cache, mode: "0750", group: root }' \
+  '- { path: /srv/homelab/scratch, mode: "0750", group: root }' \
+  '- { path: /srv/homelab/runtime, mode: "0750", group: root }' \
+  '- { path: /srv/homelab/secrets, mode: "0700", group: root }' \
+  '- { path: /srv/homelab/site, mode: "0750", group: "1000" }'; do
+  grep -qF -- "$folder" ansible/core.yml || fail "core.yml does not create pinned folder: $folder"
+done
+if grep -Eq '/srv/(data|vault)(/|[[:space:]]|$)' ansible/core.yml; then
+  fail "core.yml names a data/vault mountpoint; mounts are a later slice"
+fi
 if grep -Eq '^[[:space:]]+enabled:' ansible/core.yml; then
   fail "core.yml enables a unit; the package slice must enable nothing"
 fi

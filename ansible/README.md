@@ -4,8 +4,9 @@
 
 [`core.yml`](core.yml) installs the files in [`hosts/core/`](../hosts/core/):
 the Docker and Tailscale apt signing keys, the package update settings and
-the host programs listed in `packages.txt`, systemd units and overrides, the
-drive temperature watchdog script, Docker and Samba settings.
+the host programs listed in `packages.txt`, the `/srv/homelab` folder layout,
+systemd units and overrides, the drive temperature watchdog script, Docker
+and Samba settings.
 It runs from another computer over SSH. `I` is the private inventory.
 
 ```sh
@@ -23,9 +24,15 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
   [`hosts/core/packages.txt`](../hosts/core/packages.txt), after the signing
   keys and shop addresses. No task here enables or restarts a service, creates
   an account, or adds a firewall rule, so those stay separate steps.
-- Not covered: firewall rules, secrets and `/srv/homelab/site`. Files that
-  leave Git stay on Core unless `core.yml` names them in "Remove what Git no
-  longer installs".
+- The `/srv/homelab` folders are created directories-and-modes only, from the
+  path contract in [`backups/RESTORE.md`](../backups/RESTORE.md) plus the
+  `site` folder from [`hosts/core/README.md`](../hosts/core/README.md). No
+  account is created and no filesystem or mount is touched; the data and
+  vault mounts stay a separate later step.
+- Not covered: firewall rules and secrets (including the contents of
+  `/srv/homelab/site` and `/srv/homelab/secrets`). Files that leave Git stay
+  on Core unless `core.yml` names them in "Remove what Git no longer
+  installs".
 
 ## Core: apps
 
