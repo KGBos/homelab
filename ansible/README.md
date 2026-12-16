@@ -23,8 +23,26 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
 - Establish working SSH and root escalation before running the playbook.
   [Recovery step 2](../backups/RESTORE.md#2-rebuild-the-host) creates the operator
   during Debian setup. If the account is still absent, Ansible needs an already
-  working connection under a different account. This step provisions the local
-  identity only. It sets no password, SSH key, or elevated access.
+  authorized connection under a different account that can become root.
+  For a blank Debian rehearsal that exercises account creation, that login must
+  leave both UID and GID 1000 free. Before the first run, check that
+  `getent passwd 1000` and `getent group 1000` report no entry. If either ID
+  is in use, stop and correct the rehearsal setup without renumbering accounts.
+  This step provisions the local identity only. It sets no password, SSH key,
+  or elevated access.
+- If account creation fails while creating the home directory, check the
+  operator's record with `getent passwd <operator>` and its primary group with
+  `getent group <operator>`. Use the home path in the account record. If both
+  records match the intended name and IDs and only the home is missing, fix
+  the original storage or permission problem before retrying. On the approved
+  rehearsal host, verify the expected filesystem is mounted, the parent is
+  root-controlled, and the home path is absent, including any symlink. Then
+  create the empty home as root with
+  `install -d -m 0700 -o 1000 -g 1000 -- <home-path>`, substituting the
+  verified path. If an existing path has unexpected ownership or contents,
+  stop and inspect it before making any changes. Verify the home is a real
+  directory owned by 1000:1000 before rerunning the play. The play leaves a
+  matching account alone and will skip home creation on retry.
 - It reloads systemd but restarts and enables nothing. A changed long-running
   service, Docker or Samba keeps its old settings until it is restarted.
 - Replaced unit, Docker and Samba files are kept beside the new ones, ending in `~`.

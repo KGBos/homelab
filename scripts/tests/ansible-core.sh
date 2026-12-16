@@ -112,7 +112,7 @@ cat >"$TMP/bin/getent" <<'STUB'
 case "$IDENTITY_CASE:$2:$3" in
   existing:passwd:example|existing:passwd:1000)
     echo 'example:x:1000:1000::/home/example:/bin/bash' ;;
-  existing:group:example|existing:group:1000)
+  existing:group:example|existing:group:1000|group-only:group:example|group-only:group:1000)
     echo 'example:x:1000:supplementary-member' ;;
   uid-conflict:passwd:1000)
     echo 'other:x:1000:1000::/home/other:/bin/bash' ;;
@@ -131,7 +131,11 @@ STUB
 cat >"$TMP/bin/useradd" <<'STUB'
 #!/bin/sh
 [ "$*" = '--create-home --uid 1000 --gid example -- example' ] || exit 1
-[ "$(cat "$IDENTITY_LOG")" = group ] || exit 1
+case "$IDENTITY_CASE" in
+  blank) [ "$(cat "$IDENTITY_LOG")" = group ] || exit 1 ;;
+  group-only) [ ! -s "$IDENTITY_LOG" ] || exit 1 ;;
+  *) exit 1 ;;
+esac
 echo account >>"$IDENTITY_LOG"
 STUB
 chmod +x "$TMP/bin/"*
@@ -165,6 +169,8 @@ grep -q 'Would create group' "$TMP/output" || fail "preview did not report group
 grep -q 'Would create account' "$TMP/output" || fail "preview did not report account"
 run_identity existing || { cat "$TMP/output"; fail "matching existing identity"; }
 [[ ! -s "$TMP/created" ]] || fail "matching identity invoked a create command"
+run_identity group-only || { cat "$TMP/output"; fail "retry with an existing group"; }
+[[ "$(cat "$TMP/created")" == account ]] || fail "retry should create only the account"
 for conflict in uid-conflict gid-conflict name-conflict; do
   if run_identity "$conflict"; then fail "accepted $conflict"; fi
   grep -q 'Core operator identity conflict' "$TMP/output" ||
