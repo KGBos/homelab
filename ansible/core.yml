@@ -1,6 +1,5 @@
-# Core's system settings, from hosts/core/. Installs the apt signing keys and
-# the listed host packages, then the settings files. Restarts no service and
-# enables no unit; see README.md for what needs a restart by hand.
+# Core's operator identity, packages and system settings from hosts/core/.
+# Restarts no service and enables no unit; see README.md for manual steps.
 - name: Install Core's system settings
   hosts: core
   become: true
@@ -15,10 +14,7 @@
         dest: homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
       - { src: samba/smbd.service.d/override.conf, dest: smbd.service.d/override.conf }
   tasks:
-    - name: Stop if the operator account does not exist
-      ansible.builtin.command: id -u {{ core_operator }}
-      changed_when: false
-      check_mode: false
+    - ansible.builtin.import_tasks: tasks/core-operator.yml
 
     - name: Unit files
       ansible.builtin.copy:
@@ -121,9 +117,8 @@
       loop_control:
         label: "{{ item.src }}"
 
-    # The listed host programs (state: present). No task here enables or
-    # restarts a service, creates an account, or adds a firewall rule; check
-    # mode reports what would change and changes nothing.
+    # Install only the listed host programs; service activation and firewall
+    # rules are separate steps.
     - name: Host packages
       ansible.builtin.apt:
         name: "{{ packages }}"
@@ -131,9 +126,8 @@
         update_cache: true
 
     # Folder layout from backups/RESTORE.md step 2, plus the site folder from
-    # hosts/core/README.md. Directories and modes only: no account is
-    # created, no filesystem or mount is touched, and nothing inside the
-    # folders is written. The vault and data mounts are a later slice.
+    # hosts/core/README.md. Create directories only. The vault and data
+    # mounts are a later slice.
     - name: Homelab folders
       ansible.builtin.file:
         path: "{{ item.path }}"

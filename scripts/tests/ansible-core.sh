@@ -103,4 +103,79 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 ANSIBLE_LOCAL_TEMP="$TMP" ansible-playbook -i ansible/inventory.example.yml ansible/core.yml --syntax-check >/dev/null
+
+# Run the real prerequisite tasks against fake Debian account lookups and
+# create commands. No real account database or remote host is involved.
+mkdir "$TMP/bin"
+cat >"$TMP/bin/getent" <<'STUB'
+#!/bin/sh
+case "$IDENTITY_CASE:$2:$3" in
+  existing:passwd:example|existing:passwd:1000)
+    echo 'example:x:1000:1000::/home/example:/bin/bash' ;;
+  existing:group:example|existing:group:1000|group-only:group:example|group-only:group:1000)
+    echo 'example:x:1000:supplementary-member' ;;
+  uid-conflict:passwd:1000)
+    echo 'other:x:1000:1000::/home/other:/bin/bash' ;;
+  gid-conflict:group:1000)
+    echo 'other:x:1000:' ;;
+  name-conflict:passwd:example)
+    echo 'example:x:1001:1001::/home/example:/bin/bash' ;;
+  *) exit 2 ;;
+esac
+STUB
+cat >"$TMP/bin/groupadd" <<'STUB'
+#!/bin/sh
+[ "$*" = '--gid 1000 -- example' ] || exit 1
+echo group >>"$IDENTITY_LOG"
+STUB
+cat >"$TMP/bin/useradd" <<'STUB'
+#!/bin/sh
+[ "$*" = '--create-home --uid 1000 --gid example -- example' ] || exit 1
+case "$IDENTITY_CASE" in
+  blank) [ "$(cat "$IDENTITY_LOG")" = group ] || exit 1 ;;
+  group-only) [ ! -s "$IDENTITY_LOG" ] || exit 1 ;;
+  *) exit 1 ;;
+esac
+echo account >>"$IDENTITY_LOG"
+STUB
+chmod +x "$TMP/bin/"*
+cat >"$TMP/identity.yml" <<EOF_PLAY
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    core_operator: example
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  environment:
+    PATH: "$TMP/bin:$PATH"
+    IDENTITY_LOG: "$TMP/created"
+    IDENTITY_CASE: "{{ identity_case }}"
+  tasks:
+    - ansible.builtin.import_tasks: "$ROOT/ansible/tasks/core-operator.yml"
+EOF_PLAY
+run_identity() {
+  local scenario="$1"
+  shift
+  : >"$TMP/created"
+  ANSIBLE_LOCAL_TEMP="$TMP" ansible-playbook -i localhost, "$TMP/identity.yml" \
+    -e "identity_case=$scenario" "$@" >"$TMP/output" 2>&1
+}
+
+run_identity blank || { cat "$TMP/output"; fail "blank identity"; }
+[[ "$(cat "$TMP/created")" == $'group\naccount' ]] || fail "expected group before account"
+run_identity blank --check || { cat "$TMP/output"; fail "blank identity preview"; }
+[[ ! -s "$TMP/created" ]] || fail "preview invoked a create command"
+grep -q 'Would create group' "$TMP/output" || fail "preview did not report group"
+grep -q 'Would create account' "$TMP/output" || fail "preview did not report account"
+run_identity existing || { cat "$TMP/output"; fail "matching existing identity"; }
+[[ ! -s "$TMP/created" ]] || fail "matching identity invoked a create command"
+run_identity group-only || { cat "$TMP/output"; fail "retry with an existing group"; }
+[[ "$(cat "$TMP/created")" == account ]] || fail "retry should create only the account"
+for conflict in uid-conflict gid-conflict name-conflict; do
+  if run_identity "$conflict"; then fail "accepted $conflict"; fi
+  grep -q 'Core operator identity conflict' "$TMP/output" ||
+    { cat "$TMP/output"; fail "$conflict stopped for the wrong reason"; }
+  [[ ! -s "$TMP/created" ]] || fail "$conflict invoked a create command"
+done
+
 echo "ansible core tests passed"
