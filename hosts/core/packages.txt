@@ -1,4 +1,7 @@
 # Operator-managed host capabilities (one Debian package per line).
+# Top-level programs only; apt pulls dependencies automatically.
+# ansible/core.yml installs this list (state: present) after the Docker and
+# Tailscale signing keys and shop addresses below are in place.
 age
 cockpit
 cifs-utils
@@ -15,5 +18,36 @@ sqlite3
 tailscale
 ufw
 
-# Docker and Tailscale come from their vendor repositories. This file is an
-# inventory, not a directly consumable apt requirements file.
+# Docker vendor-shop companions confirmed present on Core today, listed so a
+# blank install matches live Core. docker-ce and docker-compose-plugin above
+# come from the same shop install.
+containerd.io
+docker-buildx-plugin
+docker-ce-cli
+docker-ce-rootless-extras
+
+# Debian server essentials confirmed in use on Core today but previously
+# unlisted.
+btrfs-progs
+ca-certificates
+chrony
+curl
+earlyoom
+gh
+gnupg
+gnupg2
+hdparm
+lm-sensors
+lsof
+nvme-cli
+openssh-server
+sdparm
+shellcheck
+smartmontools
+strace
+sudo
+tmux
+unattended-upgrades
+zram-tools
+
+# Docker and Tailscale come from their vendor repositories, not Debian main.
