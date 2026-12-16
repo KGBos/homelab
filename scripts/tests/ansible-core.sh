@@ -15,6 +15,7 @@ done < <(find hosts/core/systemd hosts/core/samba -name '*.conf' ! -name smb.con
 # nothing. The package list itself is pinned: a change must be deliberate.
 grep -qF "src ~ '/packages.txt'" ansible/core.yml || fail "core.yml does not read packages.txt"
 grep -qF 'ansible.builtin.apt:' ansible/core.yml || fail "core.yml has no apt package task"
+grep -qF 'state: present' ansible/core.yml || fail "core.yml apt task does not pin state: present"
 grep -qF '{ src: docker.asc, dest: /etc/apt/keyrings/docker.asc }' ansible/core.yml ||
   fail "core.yml does not install the Docker signing key"
 grep -qF '{ src: tailscale.gpg, dest: /usr/share/keyrings/tailscale-archive-keyring.gpg }' ansible/core.yml ||

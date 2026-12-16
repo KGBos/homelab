@@ -129,7 +129,6 @@
         name: "{{ packages }}"
         state: present
         update_cache: true
-        cache_valid_time: 3600
 
     - name: Docker daemon settings
       ansible.builtin.copy:
