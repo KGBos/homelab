@@ -1,5 +1,6 @@
-# Core's system settings, from hosts/core/. Restarts no service and enables no
-# unit; see README.md for what needs a restart by hand.
+# Core's system settings, from hosts/core/. Installs the apt signing keys and
+# the listed host packages, then the settings files. Restarts no service and
+# enables no unit; see README.md for what needs a restart by hand.
 - name: Install Core's system settings
   hosts: core
   become: true
@@ -7,6 +8,7 @@
   vars:
     src: "{{ playbook_dir }}/../hosts/core"
     units: /etc/systemd/system
+    packages: "{{ lookup('file', src ~ '/packages.txt').splitlines() | map('regex_replace', '#.*', '') | map('trim') | select | list }}"
     overrides:
       - { src: systemd/docker.service.d/override.conf, dest: docker.service.d/override.conf }
       - src: systemd/homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
@@ -78,6 +80,33 @@
         - /usr/local/bin/hl.bak-20261025
       notify: Reload systemd
 
+    # Signing keys for the vendor shops whose address files are installed
+    # below. The destinations are the keyring paths those files name.
+    - name: Apt keyring folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/apt/keyrings
+        - /usr/share/keyrings
+
+    - name: Apt signing keys
+      ansible.builtin.copy:
+        src: "{{ src }}/apt/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      loop:
+        - { src: docker.asc, dest: /etc/apt/keyrings/docker.asc }
+        - { src: tailscale.gpg, dest: /usr/share/keyrings/tailscale-archive-keyring.gpg }
+      loop_control:
+        label: "{{ item.dest }}"
+
     - name: Package update settings
       ansible.builtin.copy:
         src: "{{ src }}/apt/{{ item.src }}"
@@ -91,6 +120,16 @@
         - { src: tailscale.list, dest: sources.list.d/tailscale.list }
       loop_control:
         label: "{{ item.src }}"
+
+    # The listed host programs (state: present). No task here enables or
+    # restarts a service, creates an account or folder, or adds a firewall
+    # rule; check mode reports what would change and changes nothing.
+    - name: Host packages
+      ansible.builtin.apt:
+        name: "{{ packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
 
     - name: Docker daemon settings
       ansible.builtin.copy:

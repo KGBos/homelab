@@ -3,8 +3,9 @@
 ## Core: system settings
 
 [`core.yml`](core.yml) installs the files in [`hosts/core/`](../hosts/core/):
-systemd units and overrides, the drive temperature watchdog script, package
-update settings, Docker and Samba settings.
+the Docker and Tailscale apt signing keys, the package update settings and
+the host programs listed in `packages.txt`, systemd units and overrides, the
+drive temperature watchdog script, Docker and Samba settings.
 It runs from another computer over SSH. `I` is the private inventory.
 
 ```sh
@@ -18,9 +19,13 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
 - It reloads systemd but restarts and enables nothing. A changed long-running
   service, Docker or Samba keeps its old settings until it is restarted.
 - Replaced unit, Docker and Samba files are kept beside the new ones, ending in `~`.
-- Not covered: firewall rules, packages, apt keys, secrets and
-  `/srv/homelab/site`. Files that leave Git stay on Core unless `core.yml` names
-  them in "Remove what Git no longer installs".
+- The host packages are installed present-only from
+  [`hosts/core/packages.txt`](../hosts/core/packages.txt), after the signing
+  keys and shop addresses. No task here enables or restarts a service, creates
+  an account, or adds a firewall rule, so those stay separate steps.
+- Not covered: firewall rules, secrets and `/srv/homelab/site`. Files that
+  leave Git stay on Core unless `core.yml` names them in "Remove what Git no
+  longer installs".
 
 ## Core: apps
 

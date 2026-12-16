@@ -13,8 +13,9 @@ keys, SSH keys, Docker credentials, or application secrets.
 - `firewall/ufw.rules` records the intended application-specific UFW rules.
 - `samba/` is Core's Tailscale-only SMB server; its shares are listed in `samba/README.md`.
 - `tailscale/services.tsv` records named private HTTPS services.
-- `packages.txt` records required host capabilities; vendor-repository package
-  names are documented rather than blindly passed to apt.
+- `packages.txt` lists the required host programs; `ansible/core.yml` installs
+  them present-only, after the Docker and Tailscale signing keys and shop
+  addresses in `apt/` are in place.
 - `apt/52homelab-unattended-upgrades` has `unattended-upgrades` install Debian
   and Tailscale updates; see [Updates](#updates).
 
