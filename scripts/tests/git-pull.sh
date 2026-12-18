@@ -78,4 +78,5 @@ touch "$TMP/core/locked"
 chmod 400 "$TMP/core/locked"
 tick 1
 grep -q 'unwritable files' "$TMP/log" || fail "failed for another reason"
+python3 -I "$ROOT/scripts/tests/core-release.py"
 echo "git-pull tests passed"
