@@ -37,6 +37,13 @@
 # pile is dispositioned the folder empties, so giving it a weekly timer would
 # copy 13 TB that the repository already holds, every week, until then.
 #
+# Owner decision (2026-12-20) reverses that: triage gets its own weekly unit.
+# Its content has kept changing while it is sorted (about 37 GB since the
+# pinned point, plus triage/system, which that point does not contain), and the
+# pinned point alone does not cover new or changed files. Repeat runs dedupe
+# against the repository, so after the first full read the weekly cost is the
+# changed files only.
+#
 # unit	path	window_hours
 backups	/srv/vault/backups	192
 derived	/srv/vault/derived	192
@@ -45,3 +52,4 @@ personal	/srv/vault/personal	192
 photos	/srv/vault/photos	192
 private	/srv/vault/private	192
 state	/srv/vault/.state	192
+triage	/srv/vault/triage	192

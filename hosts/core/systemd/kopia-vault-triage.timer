@@ -1,0 +1,14 @@
+[Unit]
+Description=Weekly Kopia snapshot of the Core vault triage (recovery pile awaiting sorting) source
+
+[Timer]
+# Staggered 12h after kopia-vault-state.timer, last in the weekly rotation of
+# kopia-vault-<source>.timer units, so the walks stay serialised on the USB volume.
+# Still weekly, inside the 192h window in config/kopia-vault-sources.tsv.
+OnCalendar=Thu 17:30
+Persistent=true
+RandomizedDelaySec=10m
+Unit=kopia-vault-snapshot@triage.service
+
+[Install]
+WantedBy=timers.target
