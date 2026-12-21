@@ -433,3 +433,7 @@ ssh core 'sudo systemctl start homelab-git-pull.service; journalctl -u homelab-g
 `pulled <old>..<new>` means the checkout moved, and no new
 line means Core was already on `origin/master`.
 
+During risky host work, pause automatic pulls with
+`sudo systemctl stop homelab-git-pull.timer` on Core. Start the timer again
+with `sudo systemctl start homelab-git-pull.timer` when the work is done.
+
