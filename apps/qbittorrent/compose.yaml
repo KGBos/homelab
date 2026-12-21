@@ -2,7 +2,7 @@ name: qbittorrent
 
 services:
   qbittorrent:
-    image: ghcr.io/hotio/qbittorrent:release-v5.3.1@sha256:32566a97b128b25c615adec5ccd3e4912343d4d90ea3d77585afddae98f8463c
+    image: ghcr.io/hotio/qbittorrent:release-v5.3.1@sha256:60b281020e56b4692bec7e2f99b5fb15b2b72e2a5820ab115a229432a89436d9
     container_name: qbittorrent
     restart: unless-stopped
     environment:
