@@ -148,14 +148,14 @@ done <<<"$roster_rows"
 #   /srv/vault/snapshots - two reflinked copies of library-clean (2.13 TiB each,
 #     0 B exclusive). Owner decision 2026-11-02: not independent data, and
 #     snapshotting it again roughly doubles the weekly cost for no extra recovery.
-#   /srv/vault/triage - the Helix recovery pile. Owner decision 2026-11-03: 13 TB
-#     awaiting disposition, covered by the complete whole-vault point of 2026-10-21
-#     (pinned as `helix-triage-safety`), and nothing under it has changed since
-#     (verified 2026-11-04: zero regular files newer than that point).
+# /srv/vault/triage was excluded here by the owner decision of 2026-11-03 and has
+# its own unit since the owner decision of 2026-12-20: files under it changed
+# after the pinned `helix-triage-safety` point, so that point alone no longer
+# covers it (see config/kopia-vault-sources.tsv).
 # The units the roster declares. Used here for the exclusion refusal and below to
 # require exactly one timer per unit.
 roster_units="$(awk -F'\t' '!/^[[:space:]]*#/ && NF { print $1 }' "$VAULT_ROSTER" | sort -u)"
-VAULT_EXCLUDED_PATHS="/srv/vault/snapshots /srv/vault/triage"
+VAULT_EXCLUDED_PATHS="/srv/vault/snapshots"
 is_excluded_path() {  # 0 when the path is, or is under, an excluded tree
   local candidate="$1" excluded
   for excluded in $VAULT_EXCLUDED_PATHS; do
@@ -185,7 +185,8 @@ library-clean:/srv/vault/library-clean
 personal:/srv/vault/personal
 photos:/srv/vault/photos
 private:/srv/vault/private
-state:/srv/vault/.state"
+state:/srv/vault/.state
+triage:/srv/vault/triage"
 actual_rows="$(awk -F'\t' '!/^[[:space:]]*#/ && NF { print $1 ":" $2 }' "$VAULT_ROSTER" | sort)"
 expected_rows="$(printf '%s\n' "$EXPECTED_VAULT_ROWS" | sed '/^$/d' | sort)"
 if [[ "$actual_rows" != "$expected_rows" ]]; then
