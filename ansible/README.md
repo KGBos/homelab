@@ -5,8 +5,8 @@
 [`core.yml`](core.yml) installs the files in [`hosts/core/`](../hosts/core/):
 the Docker and Tailscale apt signing keys, the package update settings and
 the host programs listed in `packages.txt`, the `/srv/homelab` folder layout,
-systemd units and overrides, the drive temperature watchdog script, the two
-storage mounts, Docker and Samba settings.
+systemd units and overrides, the storage mount triggers, the drive temperature
+watchdog script, Docker and Samba settings.
 It runs from another computer over SSH. `I` is the private inventory.
 
 ```sh
@@ -51,9 +51,8 @@ ansible-playbook -i "$I" ansible/core.yml                  # only after approval
   keys and shop addresses. Service activation and firewall rules stay separate.
 - The `/srv/homelab` folders are created directories-and-modes only, from the
   path contract in [`backups/RESTORE.md`](../backups/RESTORE.md) plus the
-  `site` folder from [`hosts/core/README.md`](../hosts/core/README.md).
-- The `/srv/vault` and `/srv/data` lines in `/etc/fstab` are written here. The
-  run mounts nothing; the new wait applies from the next boot.
+  `site` folder from [`hosts/core/README.md`](../hosts/core/README.md). The
+  data and vault mounts stay a separate later step.
 - Not covered: firewall rules and secrets (including the contents of
   `/srv/homelab/site` and `/srv/homelab/secrets`). Files that leave Git stay
   on Core unless `core.yml` names them in "Remove what Git no longer

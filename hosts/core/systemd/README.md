@@ -28,6 +28,8 @@ not part of the repository baseline.
 | `btrfs-scrub-failure@.service` | Page a scrub failure with the volume, the symptom and the command that inspects it | `OnFailure=btrfs-scrub@%i.service` |
 | `srv-data.mount` | Native Core Btrfs media filesystem | Host-generated mount |
 | `srv-vault.mount` | Native Core Btrfs multi-disk vault filesystem (ProBox) | Host-generated mount |
+| `homelab-vault-apps.service` | Start Immich and Photos once `/srv/vault` is mounted | `Upholds=` in `srv-vault.mount.d/apps.conf` |
+| `homelab-data-apps.service` | Start qBittorrent once `/srv/data` is mounted | `Upholds=` in `srv-data.mount.d/apps.conf` |
 | `docker.service.d/override.conf` | Order Docker after Core storage mounts | Drop-in for distro `docker.service` |
 | `beszel-agent.service` | Send Core metrics to Beszel | Always on |
 | `statsd.service` | Agent for the Stats macOS menu-bar app (remote monitoring) | Always on |
@@ -151,13 +153,12 @@ Enrollment, repository health, retention, and restore acceptance remain owned by
 Do not treat the retained Restic artifact, or a snapshot that no one has
 restored, as proof of current media recovery.
 
-`srv-data.mount` and `srv-vault.mount` are host-generated from `/etc/fstab`,
-whose two lines [`ansible/core.yml`](../../../ansible/core.yml) maintains. Each
-waits up to 300 seconds for its USB disk (`nofail`, so boot still continues).
-Docker starts after that wait ends, so a missing disk also delays every
-container, Pi-hole included, by up to five minutes. A disk that appears later
-than that needs a manual mount and a start of its containers: Docker does not
-retry a container whose bind source was missing.
+`srv-data.mount` and `srv-vault.mount` are host-generated from `/etc/fstab`.
+[`udev/99-homelab-storage.rules`](../udev/99-homelab-storage.rules) starts each
+one when its disks appear, so an enclosure switched on after Core still mounts.
+Once mounted, `homelab-vault-apps.service` or `homelab-data-apps.service` starts
+the containers that need that disk. This also starts one that was stopped by
+hand, at the next boot or remount. Neither unit needs enabling.
 To ensure container workloads with bind mounts into persistent storage (such as
 `photos-server` mounting `/srv/vault/photos/media`) do not race on cold
 boot before multi-disk USB spin-up completes, `hosts/core/systemd/docker.service.d/override.conf`

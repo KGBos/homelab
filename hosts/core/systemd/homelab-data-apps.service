@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the containers that need /srv/data
+# Held up by srv-data.mount (see srv-data.mount.d/apps.conf); stops counting as
+# started when the mount goes away, so the next mount runs it again.
+BindsTo=srv-data.mount
+Requires=docker.service
+After=srv-data.mount docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/bin/docker start qbittorrent

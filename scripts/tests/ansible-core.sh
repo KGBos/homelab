@@ -10,6 +10,19 @@ while IFS= read -r conf; do
   grep -qF "src: ${conf#hosts/core/}" ansible/core.yml || fail "core.yml does not install $conf"
 done < <(find hosts/core/systemd hosts/core/samba -name '*.conf' ! -name smb.conf)
 
+# Each storage disk has a udev mount trigger, and each mount holds up the unit
+# that starts its containers.
+for pair in 'ProBox vault' 'Glyph data'; do
+  read -r label name <<<"$pair"
+  grep -qF "ENV{ID_FS_LABEL}==\"$label\", ENV{SYSTEMD_READY}!=\"0\", ENV{SYSTEMD_WANTS}+=\"srv-$name.mount\"" \
+    hosts/core/udev/99-homelab-storage.rules || fail "no mount trigger for $label"
+  grep -qxF "Upholds=homelab-$name-apps.service" "hosts/core/systemd/srv-$name.mount.d/apps.conf" ||
+    fail "srv-$name.mount does not start its apps"
+  grep -qxF "BindsTo=srv-$name.mount" "hosts/core/systemd/homelab-$name-apps.service" ||
+    fail "homelab-$name-apps.service is not bound to its mount"
+done
+grep -qF 'udev/99-homelab-storage.rules' ansible/core.yml || fail "core.yml does not install the mount triggers"
+
 # core.yml drives the host package install from packages.txt, installs both
 # vendor signing keys to the keyring paths their shop files name, and enables
 # nothing. The package list itself is pinned: a change must be deliberate.
@@ -21,7 +34,8 @@ grep -qF '{ src: docker.asc, dest: /etc/apt/keyrings/docker.asc }' ansible/core.
 grep -qF '{ src: tailscale.gpg, dest: /usr/share/keyrings/tailscale-archive-keyring.gpg }' ansible/core.yml ||
   fail "core.yml does not install the Tailscale signing key"
 # The homelab folder layout is pinned path, mode and group (RESTORE step 2
-# plus the hosts/core site folder).
+# plus the hosts/core site folder). The data/vault mounts are a later slice:
+# no core.yml task may name those mountpoints yet.
 for folder in \
   '- { path: /srv/homelab, mode: "0755", group: root }' \
   '- { path: /srv/homelab/appdata, mode: "0750", group: root }' \
@@ -33,14 +47,9 @@ for folder in \
   '- { path: /srv/homelab/site, mode: "0750", group: "1000" }'; do
   grep -qF -- "$folder" ansible/core.yml || fail "core.yml does not create pinned folder: $folder"
 done
-# Both USB mounts keep nofail (a missing disk must not block boot) and wait long
-# enough for the enclosures, which have taken over two minutes to appear.
-for mount in \
-  '- { label: ProBox, path: /srv/vault, opts: "compress=zstd:1,noatime,space_cache=v2" }' \
-  '- { label: Glyph, path: /srv/data, opts: "compress=zstd:1,noatime,space_cache=v2,subvol=@data" }' \
-  ',nofail,x-systemd.device-timeout=300 0 0"'; do
-  grep -qF -- "$mount" ansible/core.yml || fail "core.yml does not pin the storage mount: $mount"
-done
+if grep -Eq '/srv/(data|vault)(/|[[:space:]]|$)' ansible/core.yml; then
+  fail "core.yml names a data/vault mountpoint; mounts are a later slice"
+fi
 if grep -Eq '^[[:space:]]+enabled:' ansible/core.yml; then
   fail "core.yml enables a unit; the package slice must enable nothing"
 fi

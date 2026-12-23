@@ -13,6 +13,8 @@
       - src: systemd/homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
         dest: homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
       - { src: samba/smbd.service.d/override.conf, dest: smbd.service.d/override.conf }
+      - { src: systemd/srv-vault.mount.d/apps.conf, dest: srv-vault.mount.d/apps.conf }
+      - { src: systemd/srv-data.mount.d/apps.conf, dest: srv-data.mount.d/apps.conf }
   tasks:
     - ansible.builtin.import_tasks: tasks/core-operator.yml
 
@@ -53,6 +55,15 @@
       loop_control:
         label: "{{ item.dest }}"
       notify: Reload systemd
+
+    - name: Mount storage when its disks appear
+      ansible.builtin.copy:
+        src: "{{ src }}/udev/99-homelab-storage.rules"
+        dest: /etc/udev/rules.d/99-homelab-storage.rules
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload udev rules
 
     # Run by drive-temp-watchdog.service as root, so a root-owned copy rather
     # than the worktree file that every git pull could change.
@@ -126,7 +137,8 @@
         update_cache: true
 
     # Folder layout from backups/RESTORE.md step 2, plus the site folder from
-    # hosts/core/README.md. Create directories only.
+    # hosts/core/README.md. Create directories only. The vault and data
+    # mounts are a later slice.
     - name: Homelab folders
       ansible.builtin.file:
         path: "{{ item.path }}"
@@ -145,23 +157,6 @@
         - { path: /srv/homelab/site, mode: "0750", group: "1000" }
       loop_control:
         label: "{{ item.path }}"
-
-    # The USB enclosures can take over two minutes to show up at boot. Docker
-    # starts after these mounts, so a wait that is too short starts containers
-    # without their disks, and Docker does not retry them. Edits fstab only:
-    # nothing is mounted or restarted.
-    - name: Vault and data mounts
-      ansible.builtin.lineinfile:
-        path: /etc/fstab
-        regexp: '^[^#]\S*\s+{{ item.path }}\s'
-        line: "LABEL={{ item.label }} {{ item.path }} btrfs {{ item.opts }},nofail,x-systemd.device-timeout=300 0 0"
-        backup: true
-      loop:
-        - { label: ProBox, path: /srv/vault, opts: "compress=zstd:1,noatime,space_cache=v2" }
-        - { label: Glyph, path: /srv/data, opts: "compress=zstd:1,noatime,space_cache=v2,subvol=@data" }
-      loop_control:
-        label: "{{ item.path }}"
-      notify: Reload systemd
 
     - name: Docker daemon settings
       ansible.builtin.copy:
@@ -187,3 +182,7 @@
     - name: Reload systemd
       ansible.builtin.systemd_service:
         daemon_reload: true
+
+    - name: Reload udev rules
+      ansible.builtin.command: udevadm control --reload
+      changed_when: true

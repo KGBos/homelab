@@ -1,0 +1,4 @@
+# Mount Vault and Glyph whenever their disks appear, at boot or any time later.
+# A multi-disk Btrfs volume counts as present only once all members are.
+ACTION!="remove", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="ProBox", ENV{SYSTEMD_READY}!="0", ENV{SYSTEMD_WANTS}+="srv-vault.mount"
+ACTION!="remove", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="Glyph", ENV{SYSTEMD_READY}!="0", ENV{SYSTEMD_WANTS}+="srv-data.mount"
