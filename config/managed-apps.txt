@@ -23,6 +23,7 @@ scrutiny
 service-gateway
 speedtest-tracker
 stirling-pdf
+tpb-proxy
 upsnap
 uptime-kuma
 vaultwarden
