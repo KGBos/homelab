@@ -151,7 +151,13 @@ Enrollment, repository health, retention, and restore acceptance remain owned by
 Do not treat the retained Restic artifact, or a snapshot that no one has
 restored, as proof of current media recovery.
 
-`srv-data.mount` and `srv-vault.mount` are host-generated from `/etc/fstab`.
+`srv-data.mount` and `srv-vault.mount` are host-generated from `/etc/fstab`,
+whose two lines [`ansible/core.yml`](../../../ansible/core.yml) maintains. Each
+waits up to 300 seconds for its USB disk (`nofail`, so boot still continues).
+Docker starts after that wait ends, so a missing disk also delays every
+container, Pi-hole included, by up to five minutes. A disk that appears later
+than that needs a manual mount and a start of its containers: Docker does not
+retry a container whose bind source was missing.
 To ensure container workloads with bind mounts into persistent storage (such as
 `photos-server` mounting `/srv/vault/photos/media`) do not race on cold
 boot before multi-disk USB spin-up completes, `hosts/core/systemd/docker.service.d/override.conf`
