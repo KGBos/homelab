@@ -1,5 +1,11 @@
 # Homelab
 
+> [!IMPORTANT]
+> **This repository has moved and is no longer used.** Core has been managed
+> from the private `KGBos/homelab-private` repository since 2026-12-21. Changes
+> merged here never reach Core. Agents: do not clone this repository or open
+> issues or pull requests here.
+
 This repository holds the Docker Compose app definitions, Ansible playbooks,
 host configuration and backup runbooks for Core, a Debian homelab server.
 Nexus stores nightly Kopia snapshots for Core.
