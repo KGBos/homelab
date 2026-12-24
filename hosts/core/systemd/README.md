@@ -34,6 +34,7 @@ not part of the repository baseline.
 | `moonlight-proxy.service` | Loopback TCP relay for the Moonlight web page on Mainframe | Always on |
 | `tailscaled-pihole.service` | Second Tailscale node that serves the Pi-hole dashboard | Always on |
 | `homelab-kopia-proxy.service` | Loopback TCP relay for the Nexus Kopia Tailscale Service | Always on |
+| `claude-remote-control.service` | Let Claude projects start work on Core, as the operator account with its full access | Always on |
 
 The Restic and Kopia units are distinct, and so are the two Kopia
 implementations. `homelab-kopia-backup` is the review-gated implementation and
@@ -419,6 +420,23 @@ sudo install -o root -g root -m 0600 <old-config> /var/lib/statsd/.statsd/config
 Keep its binary
 `root:root 0755`; reinstall it with the operator account and sudo. It is not
 the packaged `gdu` disk-usage tool.
+
+`claude-remote-control.service` keeps `claude remote-control` running in
+`~/claude/homelab`, a separate clone of this repository, so Claude projects can
+start work on Core. It runs as the operator account, with that account's sudo
+and Docker access. The sign-in is outside Git and lives in the operator's
+`~/.claude`. Before enabling the unit on a new host, as the operator:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+git clone https://github.com/KGBos/homelab.git ~/claude/homelab
+~/.local/bin/claude auth login
+cd ~/claude/homelab && ~/.local/bin/claude remote-control  # answer both prompts, then Ctrl+C
+sudo systemctl enable --now claude-remote-control.service
+```
+
+To cut Claude off, run
+`sudo systemctl disable --now claude-remote-control.service`.
 
 The 1Panel units and binaries were removed from Core on 2026-12-01.
 

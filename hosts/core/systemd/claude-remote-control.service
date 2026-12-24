@@ -1,0 +1,20 @@
+# Lets Claude projects start work on Core. Uses the operator's own Claude
+# sign-in, sudo and Docker access, so sessions can change anything on Core.
+# First-time setup is in README.md.
+[Unit]
+Description=Claude Code Remote Control for Core
+After=network-online.target
+Wants=network-online.target
+# The server exits after about 10 minutes offline; keep retrying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=operator
+Group=operator
+ExecStart=/bin/sh -c 'cd ~/claude/homelab && PATH="$HOME/.local/bin:$PATH" exec claude remote-control --spawn same-dir --no-create-session-in-dir'
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
