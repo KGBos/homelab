@@ -9,7 +9,7 @@ verified: pending
 
 # tpb-proxy contract
 
-- Tailnet listener: `100.109.188.40:8888` (HTTP proxy, CONNECT only)
+- Tailnet listener: `100.109.188.40:8888` (HTTP proxy)
 - Deployment: `/srv/homelab/infra/apps/tpb-proxy` ([Ansible](../../ansible/README.md#core-apps), not on merge)
 - Secrets, state, backup: none.
 
@@ -28,8 +28,10 @@ Three layers, each enough on its own to keep it from being an open proxy:
 1. The Tailscale policy grants only `100.120.27.3` (liteflix-server) TCP 8888
    on Core.
 2. `tinyproxy.conf` allows only `100.120.27.3` and loopback.
-3. `ConnectPort 443` plus `filter` (default deny) allow only HTTPS to
-   `apibay.org`.
+3. `filter` (exact host, default deny) allows only `apibay.org`. `ConnectPort
+   443` limits CONNECT tunnels to HTTPS. Tinyproxy has no setting to refuse
+   plain-HTTP forwarding, so plain HTTP to `apibay.org` also works; it reaches
+   no other host. `scripts/tests/core-local.sh` checks the filter offline.
 
 To add a host, add a line to `filter` and redeploy.
 

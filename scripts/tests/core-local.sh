@@ -360,4 +360,18 @@ done
 
 deploy_test_cleanup
 
+# tpb-proxy: exact-host allowlist with default deny (no wildcard subdomains).
+tpb="$ROOT/apps/tpb-proxy"
+grep -Fqx 'FilterDefaultDeny Yes' "$tpb/tinyproxy.conf"
+grep -Fqx 'FilterURLs Off' "$tpb/tinyproxy.conf"
+grep -Fqx 'FilterType ere' "$tpb/tinyproxy.conf"
+grep -Fqx 'ConnectPort 443' "$tpb/tinyproxy.conf"
+[ "$(grep -Ec '^Allow ' "$tpb/tinyproxy.conf")" -eq 2 ]
+grep -Fqx 'Allow 100.120.27.3' "$tpb/tinyproxy.conf"
+grep -Fqx 'Allow 127.0.0.1' "$tpb/tinyproxy.conf"
+grep -Eqf "$tpb/filter" <<<'apibay.org'
+for host in www.apibay.org evil.apibay.org apibay.org.evil.com xapibay.org thepiratebay.org example.com; do
+  ! grep -Eqf "$tpb/filter" <<<"$host" || { echo "core-local.sh: tpb-proxy filter admits $host" >&2; exit 1; }
+done
+
 echo "Core-local script tests passed."
