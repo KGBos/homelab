@@ -1,0 +1,8 @@
+# `smartctl --scan` skips the Glyph enclosure's unknown USB bridge, so its two
+# drives are listed here. Scanned drives are still collected.
+version: 1
+devices:
+  - device: /dev/disk/by-id/usb-Glyph_StudioRAID_TB2_1234567890AA1111C-0:0
+    type: sat
+  - device: /dev/disk/by-id/usb-Glyph_StudioRAID_TB2_1234567890AA1111C-0:1
+    type: sat

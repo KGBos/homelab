@@ -7,8 +7,12 @@ services:
     restart: unless-stopped
     ports:
       - 127.0.0.1:8084:8080
+    environment:
+      # The image's default is once a day.
+      COLLECTOR_CRON_SCHEDULE: "*/5 * * * *"
     volumes:
       - /srv/homelab/appdata/scrutiny/config:/opt/scrutiny/config
+      - ./collector.yaml:/opt/scrutiny/config/collector.yaml:ro
       - /srv/homelab/appdata/scrutiny/influxdb:/opt/scrutiny/influxdb
       - /run/udev:/run/udev:ro
       - /dev:/dev:ro

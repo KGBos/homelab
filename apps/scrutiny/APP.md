@@ -28,6 +28,8 @@ health and temperature data for operator inspection.
 
 - `/srv/homelab/appdata/scrutiny/config` is mounted at `/opt/scrutiny/config`.
 - `/srv/homelab/appdata/scrutiny/influxdb` is mounted at `/opt/scrutiny/influxdb`.
+- [`collector.yaml`](collector.yaml) adds the two Glyph drives, which the scan
+  misses. The collector reads all drives every 5 minutes.
 - The history is operational telemetry rather than irreplaceable user data, so
   this app declares `backup: none`.
 - `/run/udev` is mounted read-only so the collector can discover device metadata.
