@@ -13,6 +13,8 @@
       - src: systemd/homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
         dest: homelab-backup-onfailure@homelab-reboot-required.service.d/once.conf
       - { src: samba/smbd.service.d/override.conf, dest: smbd.service.d/override.conf }
+      - src: systemd/kopia-vault-snapshot@triage.service.d/timeout.conf
+        dest: kopia-vault-snapshot@triage.service.d/timeout.conf
   tasks:
     - ansible.builtin.import_tasks: tasks/core-operator.yml
 

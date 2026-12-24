@@ -256,6 +256,9 @@ esac
   fail "JobTimeoutSec=${vault_job_timeout} could abort a plausible multi-hour per-source pass; it must be at least 6h"
 (( vault_job_seconds <= 172800 )) || \
   fail "JobTimeoutSec=${vault_job_timeout} blocks that source's later runs for too long; it must be at most 48h"
+# triage's full pass outlasts the template limit, so it carries its own.
+grep -Fqx 'JobTimeoutSec=96h' "$ROOT/hosts/core/systemd/kopia-vault-snapshot@triage.service.d/timeout.conf" || \
+  fail "the triage drop-in must raise JobTimeoutSec to 96h"
 # A cancelled job does not page, so the unit and the roster must say so.
 grep -Eq 'NOT the alert path|does not page' <<<"$(grep -E '^#' <<<"$unit_section")" || \
   fail "the [Unit] comment must state that a timed-out job does not page"

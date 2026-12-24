@@ -29,6 +29,7 @@ not part of the repository baseline.
 | `srv-data.mount` | Native Core Btrfs media filesystem | Host-generated mount |
 | `srv-vault.mount` | Native Core Btrfs multi-disk vault filesystem (ProBox) | Host-generated mount |
 | `docker.service.d/override.conf` | Order Docker after Core storage mounts | Drop-in for distro `docker.service` |
+| `kopia-vault-snapshot@triage.service.d/timeout.conf` | Raise the `triage` job time limit from 18h to 96h for its long full pass | Drop-in for that one instance |
 | `beszel-agent.service` | Send Core metrics to Beszel | Always on |
 | `statsd.service` | Agent for the Stats macOS menu-bar app (remote monitoring) | Always on |
 | `moonlight-proxy.service` | Loopback TCP relay for the Moonlight web page on Mainframe | Always on |
